@@ -496,7 +496,7 @@ function seed() {
   // 系统设置
   const insSet = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)');
   insSet.run('company_name', '河南万楼商贸有限公司');
-  insSet.run('company_address', '');
+  insSet.run('company_address', '河南省郑州市高新区金玺总部港');
   insSet.run('company_phone', '');
   insSet.run('tax_no', '');
   insSet.run('sn_prefix_IN', 'RK');
@@ -589,6 +589,10 @@ function migrate() {
   insSet.run('sn_prefix_QUOTE', 'BJ');
   insSet.run('sn_prefix_CONTRACT', 'HT');
   insSet.run('quote_valid_days', '30');
+
+  // 公司地址：老库里是空的就补上默认地址，打印模板要用；已填过的不动
+  db.prepare("UPDATE settings SET value=? WHERE key='company_address' AND (value IS NULL OR value='')")
+    .run('河南省郑州市高新区金玺总部港');
 }
 
 /** 把 ALL_PERMISSIONS 中缺失的角色权限行按默认值补上（幂等） */

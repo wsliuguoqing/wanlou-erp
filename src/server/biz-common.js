@@ -142,6 +142,10 @@ function customerOf(id) {
 function userName(id) {
   return id ? (db.prepare('SELECT name FROM users WHERE id=?').get(id)?.name || '') : '';
 }
+/** 员工电话：报价单、出库单模板上的「发件人电话」用 */
+function userPhone(id) {
+  return id ? (db.prepare('SELECT phone FROM users WHERE id=?').get(id)?.phone || '') : '';
+}
 
 /** 数据隔离：销售员只能看自己开的 / 自己负责的 */
 function scopeSqlForSales(ctx, alias = 'q') {
@@ -151,5 +155,5 @@ function scopeSqlForSales(ctx, alias = 'q') {
 
 module.exports = {
   setting, round2, round3, bizSn, materialSnapshot, defaultSalePrice, amountInWords,
-  sendFile, XLSX_MIME, DOCX_MIME, customerOf, userName, scopeSqlForSales
+  sendFile, XLSX_MIME, DOCX_MIME, customerOf, userName, userPhone, scopeSqlForSales
 };

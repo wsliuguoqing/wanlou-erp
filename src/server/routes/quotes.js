@@ -12,7 +12,7 @@ const { db, now, today } = require('../db');
 const { buildXlsx, readTable, S } = require('../xlsx');
 const {
   setting, round2, bizSn, materialSnapshot, defaultSalePrice, amountInWords,
-  sendFile, XLSX_MIME, customerOf, userName, scopeSqlForSales
+  sendFile, XLSX_MIME, customerOf, userName, userPhone, scopeSqlForSales
 } = require('../biz-common');
 
 const QUOTE_STATUS = { draft: '草稿', sent: '已发出', accepted: '已成交', void: '已作废' };
@@ -409,7 +409,15 @@ route('GET', '/api/quotes/:id', async (ctx) => {
     customer,
     customer_name: customer?.name || '',
     salesperson_name: userName(q.salesperson_id),
+    salesperson_phone: userPhone(q.salesperson_id),
     creator_name: userName(q.created_by),
+    creator_phone: userPhone(q.created_by),
+    // 打印模板抬头用：公司名称 / 地址 / 总机电话，取系统设置
+    company: {
+      name: setting('company_name', '河南万楼商贸有限公司'),
+      address: setting('company_address', ''),
+      phone: setting('company_phone', '')
+    },
     contract: q.contract_id ? db.prepare('SELECT id,sn,status FROM contracts WHERE id=?').get(q.contract_id) : null
   };
 });

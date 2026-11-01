@@ -959,6 +959,92 @@ async function saveDoc(key, submit) {
 }
 
 /* ---------------- 单据详情 ---------------- */
+/* ==================== 出库单 A4 打印 ==================== */
+/** 出库单打印版式：抬头带公司 logo，表头每页重复、明细行不跨页断开 */
+function outDocA4(d) {
+  const co = d.company || {};
+  const company = co.name || App.settings?.company_name || '河南万楼商贸有限公司';
+  const addr = co.address || App.settings?.company_address || '';
+  const tel = co.phone || App.settings?.company_phone || '';
+
+  const rows = d.items.map((it, i) => `<tr>
+    <td class="c">${i + 1}</td>
+    <td>${esc(it.material_name)}</td>
+    <td class="mono">${esc(it.material_code || '')}</td>
+    <td>${materialModelSpec(it)}</td>
+    <td class="c">${esc(it.unit || '')}</td>
+    <td class="r">${formatItemQuantity(it, 'out')}</td>
+    <td class="r">${money(it.price)}</td>
+    <td class="r">${money(it.amount)}</td>
+    <td>${esc(it.remark || '')}</td>
+  </tr>`).join('');
+
+  // 收货信息优先用单据上填的，没填就退回客户档案里的
+  const receiver = d.receiver || d.partner_contact || '';
+  const rphone = d.receiver_phone || d.partner_phone || '';
+  const raddr = d.receiver_addr || d.partner_address || '';
+
+  return `
+    <div class="head keep">
+      <img src="${LOGO_SRC}" alt="">
+      <div class="co">
+        <b>${esc(company)}</b>
+        <small>HENAN WANLOU TRADING CO., LTD.</small>
+        <div class="addr">地址：${esc(addr)}${tel ? `　　电话：${esc(tel)}` : ''}</div>
+      </div>
+    </div>
+    <h2 style="margin-top:8px">出 库 单</h2>
+    <table class="parties">
+      <tr>
+        <td class="k">客户名称：</td><td class="line">${esc(d.partner_name || '')}</td>
+        <td class="k">单据编号：</td><td class="line">${esc(d.sn)}</td>
+      </tr>
+      <tr>
+        <td class="k">收 货 人：</td><td class="line">${esc(receiver)}</td>
+        <td class="k">出库日期：</td><td class="line">${esc(d.doc_date)}</td>
+      </tr>
+      <tr>
+        <td class="k">联系电话：</td><td class="line">${esc(rphone)}</td>
+        <td class="k">出库仓库：</td><td class="line">${esc(d.warehouse_name || '')}</td>
+      </tr>
+      <tr>
+        <td class="k">收货地址：</td><td colspan="3" class="line">${esc(raddr)}</td>
+      </tr>
+    </table>
+    <table class="grid">
+      <thead><tr><th style="width:30px">序号</th><th>产品名称</th><th style="width:78px">物料编号</th>
+        <th style="width:112px">规格型号</th><th style="width:40px">单位</th><th style="width:62px">数量</th>
+        <th style="width:62px">单价</th><th style="width:76px">金额</th><th style="width:84px">备注</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div class="totals keep">
+      <div>合计金额：<b>${money(d.total_amount || 0)}</b></div>
+      <div class="words">金额大写：${esc(d.amount_words || '')}</div>
+    </div>
+    ${(d.remark || d.source) ? `<div class="notes keep">
+      ${d.remark ? `<p>备注：${esc(d.remark)}</p>` : ''}
+      ${d.source ? `<p>客户来源：${esc(d.source)}</p>` : ''}
+    </div>` : ''}
+    <table class="sign-table keep">
+      <tr><td>制单：${esc(d.creator_name || '')}</td><td>审核：</td></tr>
+      <tr><td>仓库发货：</td><td>收货人签字：</td></tr>
+    </table>`;
+}
+
+async function previewOutDoc(id) {
+  try {
+    const d = await api('/docs/' + id);
+    previewA4(`出库单 ${d.sn} 预览`, outDocA4(d));
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function printOutDoc(id) {
+  try {
+    const d = await api('/docs/' + id);
+    printHtml(outDocA4(d), `出库单 ${d.sn}`);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
 async function openDocDetail(key, id) {
   const conf = DOC_CONF[key];
   try {
@@ -986,6 +1072,11 @@ async function openDocDetail(key, id) {
     actions.push(`<button class="btn" onclick="exportDoc('${key}',${d.id},'doc')">导出 Excel</button>`);
     if (key === 'out' || key === 'sret') {
       actions.push(`<button class="btn" onclick="exportDoc('${key}',${d.id},'delivery')">导出送货单</button>`);
+    }
+    // 出库单：A4 版式预览与打印（抬头带公司 logo）
+    if (key === 'out') {
+      actions.push(`<button class="btn" onclick="previewOutDoc(${d.id})">预览出库单</button>`);
+      actions.push(`<button class="btn" onclick="printOutDoc(${d.id})">打印出库单</button>`);
     }
 
     if (d.status === 'draft' || d.status === 'rejected') {

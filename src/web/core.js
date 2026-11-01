@@ -536,7 +536,32 @@ const A4_CSS = `
   .a4 .muted { color: #666; }
   .a4 table.sign-table { width: 100%; border-collapse: collapse; margin-top: 26px; }
   .a4 table.sign-table td { border: none; padding: 4px 0; font-size: 11.5px; width: 50%; vertical-align: bottom; }
+
+  /* 抬头（logo + 公司名），报价单/出库单共用 */
+  .a4 .head { display: flex; align-items: center; gap: 10px; padding-bottom: 6px; }
+  .a4 .head img { width: 20mm; height: 20mm; object-fit: contain; flex: none; }
+  .a4 .head .co { line-height: 1.3; }
+  .a4 .head .co b { display: block; font-size: 15px; letter-spacing: 1.5px; }
+  .a4 .head .co small { display: block; font-size: 8.5px; letter-spacing: .4px; color: #666; }
+  .a4 .head .co .addr { font-size: 9.5px; color: #555; margin-top: 2px; }
+
+  /* 左右分栏的收发件信息（对齐原报价单模板） */
+  .a4 table.parties { width: 100%; border-collapse: collapse; margin: 4px 0 8px; }
+  .a4 table.parties td { border: none; padding: 2.5px 0; font-size: 11.5px; vertical-align: top; }
+  .a4 table.parties td.k { width: 74px; color: #333; white-space: nowrap; }
+  .a4 table.parties td.line { border-bottom: 1px dotted #999; }
+
+  /* 打印分页控制：表头每页重复，单行不被拦腰截断，落款不跨页 */
+  .a4 table.grid thead { display: table-header-group; }
+  .a4 table.grid tr { page-break-inside: avoid; break-inside: avoid; }
+  .a4 table.grid td { word-break: break-word; }
+  .a4 .keep { page-break-inside: avoid; break-inside: avoid; }
+  .a4 .notes { margin-top: 8px; font-size: 11px; line-height: 1.8; color: #222; }
+  .a4 .notes p { margin: 0; }
 `;
+
+/** 公司 logo：预览时用相对路径，打印时自动转成绝对地址 */
+const LOGO_SRC = '/logo.png';
 
 /** 把一段 HTML 直接打印（用隐藏 iframe，不弹新窗口，避免被拦截） */
 function printHtml(bodyHtml, title) {
@@ -545,14 +570,34 @@ function printHtml(bodyHtml, title) {
   iframe.title = title || '打印';
   document.body.appendChild(iframe);
   const doc = iframe.contentWindow.document;
+  // 打印 iframe 是 about:blank，没有站点根，图片相对路径加载不到，统一换成绝对地址
+  const origin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
+  const html = String(bodyHtml).replace(/src="\/([^"]*)"/g, (m, p) => `src="${origin}/${p}"`);
   doc.open();
   doc.write(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>${esc(title || '打印')}</title>
-    <style>${A4_CSS}</style></head><body>${bodyHtml}</body></html>`);
+    <style>${A4_CSS}</style></head><body>${html}</body></html>`);
   doc.close();
+  let fired = false;
   const fire = () => {
+    if (fired) return;
+    fired = true;
     try { iframe.contentWindow.focus(); iframe.contentWindow.print(); } catch (e) { toast('浏览器阻止了打印，请用预览窗口的打印按钮', 'err'); }
   };
-  setTimeout(fire, 350);
+  // 等 logo 图片加载完再唤起打印，否则抬头可能打出空白
+  const waitThenPrint = () => {
+    let imgs = [];
+    try { imgs = Array.from(iframe.contentWindow.document.images || []); } catch { imgs = []; }
+    const pending = imgs.filter(im => !im.complete);
+    if (!pending.length) { fire(); return; }
+    let left = pending.length;
+    const done = () => { if (--left <= 0) setTimeout(fire, 80); };
+    pending.forEach(im => {
+      im.addEventListener('load', done, { once: true });
+      im.addEventListener('error', done, { once: true });
+    });
+    setTimeout(fire, 3000); // 图片实在加载不出来也要能打
+  };
+  setTimeout(waitThenPrint, 150);
   setTimeout(() => iframe.remove(), 60000);
 }
 

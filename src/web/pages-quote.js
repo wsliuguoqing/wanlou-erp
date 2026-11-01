@@ -409,47 +409,68 @@ async function openQuoteDetail(id) {
 
 /** 报价单 A4 版式（预览与打印共用） */
 function quoteA4(q) {
-  const company = App.settings?.company_name || '河南万楼商贸有限公司';
+  const co = q.company || {};
+  const company = co.name || App.settings?.company_name || '河南万楼商贸有限公司';
+  const addr = co.address || App.settings?.company_address || '河南省郑州市高新区金玺总部港';
+  // 发件人取这张报价单的业务员；他没填电话时退回公司总机
+  const seller = q.salesperson_name || q.creator_name || '';
+  const sellerPhone = q.salesperson_phone || q.creator_phone || co.phone || App.settings?.company_phone || '';
+
   const items = q.items.map((it, i) => `<tr>
     <td class="c">${i + 1}</td>
     <td>${esc(it.name)}</td>
     <td>${esc([it.model, it.spec].filter(Boolean).join(' · '))}</td>
-    <td class="r">${qty(it.qty)}</td>
     <td class="c">${esc(it.unit || '')}</td>
+    <td class="r">${qty(it.qty)}</td>
     <td class="r">${money(it.price)}</td>
     <td class="r">${money(it.amount)}</td>
     <td>${esc(it.remark || '')}</td>
   </tr>`).join('');
   const sum = q.items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+
   return `
     <h1>${esc(company)}</h1>
     <h2>报 价 单</h2>
-    <div class="meta"><span>报价单号：${esc(q.sn)}</span><span>报价日期：${esc(q.quote_date)}</span></div>
-    <table class="info">
-      <tr><td class="k">客户名称</td><td>${esc(q.customer_name || '')}</td><td class="k">有效期</td><td>${q.valid_days || 30} 天</td></tr>
-      <tr><td class="k">联系人</td><td>${esc(q.contact || '')}</td><td class="k">联系电话</td><td>${esc(q.phone || '')}</td></tr>
-      <tr><td class="k">地址</td><td colspan="3">${esc(q.address || '')}</td></tr>
+    <table class="parties">
+      <tr>
+        <td class="k">收件单位：</td><td class="line">${esc(q.customer_name || '')}</td>
+        <td class="k">发件单位：</td><td class="line">${esc(company)}</td>
+      </tr>
+      <tr>
+        <td class="k">收 件 人：</td><td class="line">${esc(q.contact || '')}</td>
+        <td class="k">发 件 人：</td><td class="line">${esc(seller)}</td>
+      </tr>
+      <tr>
+        <td class="k">电　　话：</td><td class="line">${esc(q.phone || '')}</td>
+        <td class="k">电　　话：</td><td class="line">${esc(sellerPhone)}</td>
+      </tr>
+      <tr>
+        <td class="k">日　　期：</td><td class="line">${esc(q.quote_date)}</td>
+        <td class="k">报价单号：</td><td class="line">${esc(q.sn)}</td>
+      </tr>
     </table>
     <table class="grid">
-      <thead><tr><th style="width:28px">序号</th><th>物料名称</th><th style="width:110px">型号 / 规格</th>
-        <th style="width:52px">数量</th><th style="width:36px">单位</th><th style="width:62px">单价</th>
-        <th style="width:72px">金额</th><th style="width:90px">备注</th></tr></thead>
+      <thead><tr><th style="width:30px">序号</th><th>产品名称</th><th style="width:112px">型号及规格</th>
+        <th style="width:40px">单位</th><th style="width:48px">数量</th>
+        <th style="width:68px">单价（RMB）</th><th style="width:80px">合价（RMB）</th><th style="width:84px">备注</th></tr></thead>
       <tbody>${items}</tbody>
     </table>
-    <div class="totals">
+    <div class="totals keep">
       <div>明细合计：<b>${money(sum)}</b></div>
       ${Number(q.discount) > 0 ? `<div>优惠：-${money(q.discount)}</div>` : ''}
       <div>应收合计：<b>${money(q.total_amount)}</b></div>
       <div class="words">金额大写：${esc(q.amount_words || '')}</div>
     </div>
-    <div class="terms">
-      <p>1. 以上报价为含税价，报价有效期内有效（${q.valid_days || 30} 天）。</p>
-      <p>2. 交货期、付款方式以双方确认的合同为准。</p>
-      <p>3. 报价人：${esc(q.salesperson_name || q.creator_name || '')}</p>
-      ${q.remark ? `<p>4. 说明：${esc(q.remark)}</p>` : ''}
+    <div class="notes keep">
+      <p>报价有效期：${q.valid_days || 30} 天（自报价之日起算）</p>
+      <p>交货周期：</p>
+      <p>3M 一系列产品都有，需要其它的型号请来电咨询</p>
+      <p>祝：合作愉快！</p>
+      <p>地址：${esc(addr)}</p>
+      <p>备注：以上价格只供参考，超过一周请重新询价${q.remark ? `；${esc(q.remark)}` : ''}</p>
     </div>
-    <table class="sign-table">
-      <tr><td>报价人签字：</td><td>客户确认（签字盖章）：</td></tr>
+    <table class="sign-table keep">
+      <tr><td>报价人签字：${esc(seller)}</td><td>客户确认（签字盖章）：</td></tr>
       <tr><td>日期：${esc(q.quote_date)}</td><td>日期：</td></tr>
     </table>`;
 }

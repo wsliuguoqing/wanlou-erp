@@ -6,6 +6,7 @@
 const { route, bad, notFound, forbidden, logAction, pageParams, pageMeta, clampPage } = require('../http-framework');
 const { db, now, today } = require('../db');
 const { nextCode } = require('./base');
+const { userName, userPhone, amountInWords } = require('../biz-common');
 
 /* 退货单引用的原单（出库单/入库单）。老库升级时补字段 */
 try { db.exec('ALTER TABLE docs ADD COLUMN origin_doc_id INTEGER'); } catch { /* 已存在 */ }
@@ -1286,7 +1287,30 @@ route('GET', '/api/docs/:id', async (ctx) => {
   ctx.need(meta.view);
   const items = db.prepare(`SELECT di.*, m.name mat_name, m.model, m.model_edited, m.spec, m.unit, m.type mat_type, m.sub_unit, m.base_width
     FROM doc_items di JOIN materials m ON m.id=di.material_id WHERE di.doc_id=?`).all(id);
-  return { ...doc, items };
+  // 打印模板要用：往来单位、仓库、业务员、公司抬头
+  const isOut = doc.type === 'OUT' || doc.type === 'SRET';
+  const partner = doc.partner_id
+    ? db.prepare(`SELECT * FROM ${isOut ? 'customers' : 'suppliers'} WHERE id=?`).get(doc.partner_id)
+    : null;
+  const wh = doc.warehouse_id ? db.prepare('SELECT name FROM warehouses WHERE id=?').get(doc.warehouse_id) : null;
+  return {
+    ...doc,
+    items,
+    partner_name: partner?.name || '',
+    partner_contact: partner?.contact || '',
+    partner_phone: partner?.phone || '',
+    partner_address: partner?.address || '',
+    warehouse_name: wh?.name || '',
+    salesperson_name: userName(doc.salesperson_id),
+    salesperson_phone: userPhone(doc.salesperson_id),
+    creator_name: userName(doc.created_by),
+    amount_words: amountInWords(doc.total_amount || 0),
+    company: {
+      name: setting('company_name', '河南万楼商贸有限公司'),
+      address: setting('company_address', ''),
+      phone: setting('company_phone', '')
+    }
+  };
 });
 
 /* ---------------- 列表 ---------------- */
