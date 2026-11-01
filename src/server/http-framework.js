@@ -156,6 +156,7 @@ function createServer() {
       const payload = { ok: false, message: err.message || '服务器错误' };
       if (err.retryAfter) payload.retryAfter = err.retryAfter;
       if (err.captchaFail) payload.captchaFail = true;
+      if (err.sliderFail) payload.sliderFail = true;
       send(res, status, payload);
     }
   });

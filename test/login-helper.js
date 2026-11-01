@@ -1,51 +1,59 @@
 'use strict';
 /**
- * 测试/脚本共用的「带图形验证码的登录」
+ * 测试/脚本共用的「带滑块验证的登录」
  *
- * 登录接口现在要求图形验证码，脚本没法像以前那样直接 POST 账号密码。
- * 这里把流程包一层：取图 → 把点阵还原成字符 → 带上 captcha_id 和字符登录。
+ * 登录接口要求先过滑块验证（2026-11 起替代图形验证码）。
+ * 脚本没法真的拖鼠标，这里把流程包一层：
+ *   取挑战 → 等一会儿 → 报一个「拖到底、耗时正常、轨迹点够多」的结果 → 拿 token → 登录
  *
- * 只依赖 captcha-font.js（纯常量，不会去开数据库），对被测服务没有任何副作用。
+ * 服务端会核对：进度 ≥97%、耗时 ≥350ms、轨迹点 ≥8、发挑战到提交 ≥300ms。
+ * 所以这里的 wait 至少要 350ms，别调太小，否则会被判成脚本。
  */
 const path = require('node:path');
-const { FONT, CELL } = require(path.join(__dirname, '..', 'src', 'server', 'captcha-font'));
 
-/** 从 SVG 里把点阵还原成字符（每个字符是一个 <g>，里面若干 <rect>） */
-function decodeSvg(svg) {
-  const out = [];
-  for (const chunk of String(svg).split('<g ').slice(1)) {
-    const body = chunk.slice(0, chunk.indexOf('</g>'));
-    const grid = Array.from({ length: 7 }, () => Array(5).fill('.'));
-    for (const m of body.matchAll(/<rect x="(-?[\d.]+)" y="(-?[\d.]+)"/g)) {
-      const c = Math.round(Number(m[1]) / CELL);
-      const r = Math.round(Number(m[2]) / CELL);
-      if (r >= 0 && r < 7 && c >= 0 && c < 5) grid[r][c] = '#';
-    }
-    const sig = grid.map(row => row.join('')).join('|');
-    out.push(Object.keys(FONT).find(k => FONT[k] === sig) || '?');
-  }
-  return out.join('');
+const DRAG_MS = 420;      // 假装拖了 420ms
+const DRAG_POINTS = 14;   // 轨迹采样点
+
+/** 取一个滑块挑战，返回 { id }；系统关掉验证时返回 null */
+async function fetchSlider(base) {
+  const res = await fetch(base + '/api/auth/slider');
+  const j = await res.json();
+  if (!j.ok) throw new Error('取滑块挑战失败：' + (j.message || '未知错误'));
+  if (!j.data || j.data.enabled === false) return null;
+  return { id: j.data.id };
 }
 
-/** 取一张验证码，返回 { id, code }；验证码被关掉时返回 null */
-async function fetchCaptcha(base) {
-  const res = await fetch(base + '/api/auth/captcha');
+/** 模拟一次拖动，返回 token；系统关掉验证时返回 '' */
+async function passSlider(base, challenge, opts = {}) {
+  if (!challenge) return '';
+  await new Promise(r => setTimeout(r, opts.dragMs || DRAG_MS));
+  const res = await fetch(base + '/api/auth/slider', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      id: challenge.id,
+      progress: opts.progress === undefined ? 1 : opts.progress,
+      duration: opts.duration === undefined ? DRAG_MS : opts.duration,
+      points: opts.points === undefined ? DRAG_POINTS : opts.points
+    })
+  });
   const j = await res.json();
-  if (!j.ok) throw new Error('取验证码失败：' + (j.message || '未知错误'));
-  if (!j.data || j.data.enabled === false) return null;
-  return { id: j.data.id, code: decodeSvg(j.data.svg) };
+  if (!j.ok) throw new Error('滑块验证失败：' + j.message);
+  return j.data.token;
 }
 
 /**
  * 登录并返回接口原始响应 { status, json }
- * opts.captchaCode 可以强制填一个错误的验证码，用来测失败分支
+ * opts.slider 可以传 { progress, duration, points } 来构造「拖得不对」的情况；
+ * opts.sliderToken 可以直接指定 token（传 '' 表示不带）。
  */
 async function loginRaw(base, username, password, opts = {}) {
-  const cap = await fetchCaptcha(base);
   const body = { username, password };
-  if (cap) {
-    body.captcha_id = cap.id;
-    body.captcha_code = opts.captchaCode === undefined ? cap.code : opts.captchaCode;
+  if (opts.sliderToken !== undefined) {
+    body.slider_token = opts.sliderToken;
+  } else {
+    const challenge = await fetchSlider(base);
+    if (challenge) body.slider_token = await passSlider(base, challenge, opts.slider || {});
   }
   const res = await fetch(base + '/api/auth/login', {
     method: 'POST',
@@ -63,19 +71,16 @@ async function loginToken(base, username, password) {
 }
 
 /**
- * 直接给完整的登录地址，自己推出验证码地址（把结尾的 /login 换成 /captcha）。
+ * 直接给完整的登录地址，自己推出滑块接口地址（把结尾的 /login 换成 /slider）。
  * 老脚本各自拼 URL 的方式不一样（有的带 /api 前缀、有的不带），用这个最省事。
  */
 async function loginAt(loginUrl, username, password) {
-  const captchaUrl = String(loginUrl).replace(/\/login$/, '/captcha');
+  const base = String(loginUrl).replace(/\/login$/, '');
   const body = { username, password };
   try {
-    const j = await (await fetch(captchaUrl)).json();
-    if (j.ok && j.data && j.data.enabled !== false) {
-      body.captcha_id = j.data.id;
-      body.captcha_code = decodeSvg(j.data.svg);
-    }
-  } catch { /* 取不到验证码就按「已关闭」处理，让登录接口自己报错 */ }
+    const challenge = await fetchSlider(base);
+    if (challenge) body.slider_token = await passSlider(base, challenge);
+  } catch { /* 取不到就按「已关闭」处理，让登录接口自己报错 */ }
 
   const res = await fetch(loginUrl, {
     method: 'POST',
@@ -87,4 +92,4 @@ async function loginAt(loginUrl, username, password) {
   return json.data.token;
 }
 
-module.exports = { decodeSvg, fetchCaptcha, loginRaw, loginToken, loginAt };
+module.exports = { fetchSlider, passSlider, loginRaw, loginToken, loginAt, DRAG_MS };

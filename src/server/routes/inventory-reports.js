@@ -485,6 +485,8 @@ route('GET', '/api/settings', async (ctx) => {
   for (const r of rows) {
     // 印章图片是几百 KB 的 base64，单独走 /api/settings/seal，免得每次进页面都拉一遍
     if (r.key === 'seal_image') continue;
+    // AI 密钥只在服务端用，任何登录用户都读不到，只告诉设置页「配没配」
+    if (r.key === 'ai_key') { obj.ai_key_set = r.value ? '1' : '0'; continue; }
     obj[r.key] = r.value;
   }
   return { settings: obj };
@@ -520,7 +522,11 @@ route('PUT', '/api/settings', async (ctx) => {
 
   const up = db.prepare(`INSERT INTO settings(key,value) VALUES (?,?)
                          ON CONFLICT(key) DO UPDATE SET value=excluded.value`);
-  for (const [k, v] of Object.entries(body)) up.run(k, String(v));
+  for (const [k, v] of Object.entries(body)) {
+    // AI 密钥留空表示「不改」，避免设置页每次保存都把已配好的密钥清掉
+    if (k === 'ai_key' && String(v).trim() === '') continue;
+    up.run(k, String(v));
+  }
   logAction(ctx, 'update', 'setting', '修改系统设置');
   return {};
 });

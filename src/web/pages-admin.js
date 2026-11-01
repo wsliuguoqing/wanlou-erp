@@ -270,6 +270,75 @@ page('settings', () => {
       <div class="hint" style="margin-top:10px">前缀改完只影响之后新建的单据，已经开出去的单号不会变。</div>
     </div>
     <div class="card pad" style="margin-bottom:16px">
+      <div class="sec">AI 接口（DeepSeek）</div>
+      <div class="form-grid">
+        <div class="field" style="grid-column:span 2"><label>接口地址（OpenAI 兼容）</label>
+          <input class="inp" id="st-ai-base" placeholder="https://api.deepseek.com" value="${esc(s.ai_base || '')}"></div>
+        <div class="field"><label>模型名</label>
+          <input class="inp" id="st-ai-model" placeholder="deepseek-flash" value="${esc(s.ai_model || '')}"></div>
+        <div class="field"><label>密钥${s.ai_key_set === '1' ? '（已配置，留空表示不改）' : ''}</label>
+          <input class="inp" id="st-ai-key" type="password" autocomplete="off"
+            placeholder="${s.ai_key_set === '1' ? '已配置，留空则不修改' : '填服务商给的 API Key（sk- 开头）'}"></div>
+      </div>
+      <div class="hint" style="margin-top:10px">
+        填好这三个值点「保存设置」即可。密钥只存在本机数据库里，接口不会返回给任何人，员工也读不到。
+      </div>
+      <div class="hint" style="margin-top:6px;color:var(--muted)">
+        用 DeepSeek 就照这三个值填：地址 <b>https://api.deepseek.com</b>、模型 <b>deepseek-flash</b>、密钥 <b>sk-</b> 开头那串。
+        模型名别填 deepseek-chat，那个 2026 年 7 月已经停用了。
+      </div>
+
+      <div class="ai-test">
+        <div class="field">
+          <label>测试连接 · 输入一句话</label>
+          <div class="ai-test-row">
+            <input class="inp" id="st-ai-q" placeholder="例如：客户嫌胶带贵，我怎么回？"
+              onkeydown="if(event.key==='Enter')testAI()">
+            <button class="btn primary" id="st-ai-btn" onclick="testAI()">测 试</button>
+          </div>
+        </div>
+        <label class="ai-test-lb">模型回答</label>
+        <textarea class="inp ai-test-out" id="st-ai-out" rows="4" readonly
+          placeholder="点「测试」会用上面填的地址、模型、密钥真发一次请求，没保存也能测。"></textarea>
+        <div class="hint" style="margin-top:6px">
+          测试用的是上面三个框里当前的值，不用先保存。通了会显示模型的真实回复；不通会把原因（密钥无效 / 模型名不对 / 余额不足 / 连不上）写在回答框里。
+        </div>
+      </div>
+    </div>
+
+    <div class="card pad" style="margin-bottom:16px">
+      <div class="sec">首页营销话术（员工登录页轮播）</div>
+      <div class="ai-lib" id="st-ai-lib">正在读取…</div>
+
+      <div class="field" style="margin-top:14px">
+        <label>这次想让它写什么（可以留空，留空就按默认要求生成）</label>
+        <textarea class="inp" id="st-ai-ask" rows="2"
+          placeholder="例如：这周重点推母卷分切，多写几条跟门幅、切错退货有关的话术"></textarea>
+      </div>
+      <div class="ai-gen-row">
+        <button class="btn primary" id="st-ai-gen" onclick="generateCopies()">请求 AI 生成 50 条</button>
+        <span class="hint" id="st-ai-gen-tip">一批 50 条正好够 5 个工作日：每天 10 条，周末随机抽 10 条</span>
+      </div>
+
+      <div class="ai-edit" id="st-ai-edit" hidden>
+        <div class="ai-edit-h">
+          <b id="st-ai-count">0 条</b>
+          <span class="hint">文字可以直接改，不要的点右边删除；改完点「保存此话术」才会入库</span>
+        </div>
+        <div class="ai-edit-list" id="st-ai-list"></div>
+        <div class="ai-edit-foot">
+          <button class="btn primary" onclick="saveCopies()">保存此话术</button>
+          <button class="btn" onclick="clearCopies()">放弃这批</button>
+          <span class="hint" id="st-ai-save-tip"></span>
+        </div>
+      </div>
+
+      <div class="hint" style="margin-top:12px;color:var(--muted)">
+        只有在这里点「请求 AI 生成」才会调模型花钱；员工登录页只读库里存好的话术，永远不会触发请求。
+        保存是只追加不删除，老批次会一直留着，新批次没更新时员工端会继续循环用最新那批。
+      </div>
+    </div>
+    <div class="card pad" style="margin-bottom:16px">
       <div class="sec">业务参数</div>
       <div class="form-grid">
         <div class="field"><label>料头阈值（mm）</label><input class="inp num" id="st-waste" type="number" value="${esc(s.min_waste || '10')}"></div>
@@ -279,14 +348,14 @@ page('settings', () => {
             <option value="1" ${s.need_approval === '1' ? 'selected' : ''}>启用（单据需审核后才动库存）</option>
             <option value="0" ${s.need_approval !== '1' ? 'selected' : ''}>关闭（提交即生效）</option>
           </select></div>
-        <div class="field" style="grid-column:span 2"><label>登录图形验证码</label>
+        <div class="field" style="grid-column:span 2"><label>登录滑块验证</label>
           <select class="inp" id="st-captcha">
-            <option value="1" ${s.login_captcha !== '0' ? 'selected' : ''}>开启（推荐，防恶意试密码）</option>
+            <option value="1" ${s.login_captcha !== '0' ? 'selected' : ''}>开启（推荐，拖动滑块才能登录）</option>
             <option value="0" ${s.login_captcha === '0' ? 'selected' : ''}>关闭</option>
           </select></div>
       </div>
       <div class="hint" style="margin-top:10px">审批流程关闭后，单据提交即生效并立即改变库存，适合只有你一个人使用系统的场景。</div>
-      <div class="hint">图形验证码关闭后，登录只靠「输错 3 次锁 1 分钟」防护；系统对公网开放时建议保持开启。</div>
+      <div class="hint">滑块验证关闭后，登录只靠「输错 3 次锁 1 分钟」防护；系统对公网开放时建议保持开启。</div>
     </div>
     <div class="card pad" style="margin-bottom:16px">
       <div class="sec">电子签章</div>
@@ -320,7 +389,12 @@ page('settings', () => {
       <button class="btn primary" onclick="saveSettings()">保存设置</button>
     </div>`;
 });
-page('settings').afterRender = () => loadSettings();
+// loadSettings 拿完数据会重渲染整个设置页，必须等它渲染完再读话术库，
+// 否则 loadAiLib 写的是旧 DOM，新页面里又变回「正在读取…」
+page('settings').afterRender = async () => {
+  await loadSettings();
+  loadAiLib();
+};
 
 async function loadSettings() {
   try {
@@ -365,30 +439,200 @@ function clearSealImage() {
   toast('已移除印章，点「保存设置」后生效');
 }
 
+/* ---------------- 首页营销话术：生成 → 编辑 → 保存 ---------------- */
+
+// 这批生成出来还没入库的草稿，只在内存里，刷新就没了（故意的，避免误存）
+const AiDraft = { items: [] };
+
+/** 时间显示成「2026-11-01 21:19」；老数据是 ISO 的 UTC 串，先转成本地时间 */
+function fmtAiTime(s) {
+  const t = String(s || '');
+  if (!t) return '';
+  if (t.includes('T')) {
+    const d = new Date(t);
+    if (!isNaN(d.getTime())) {
+      const p = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+  }
+  return t.replace('T', ' ').slice(0, 16);
+}
+
+function aiLibHtml(d) {
+  const b = d && d.latest;
+  if (!b) {
+    return '<span class="ai-lib-warn">库里还没有话术</span>　员工登录页现在用系统自带的 24 条话术，点下面按钮生成一批。';
+  }
+  return `库里已有 <b>${d.batches}</b> 批、共 <b>${d.total}</b> 条　·　`
+    + `最新一批 <b>${esc(b.batchId)}</b>（${b.count} 条，${esc(fmtAiTime(b.at))} 由 ${esc(b.byUser || '超管')} 保存）　·　`
+    + `员工每天看 <b>${d.perDay}</b> 条`;
+}
+
+async function loadAiLib() {
+  const box = document.getElementById('st-ai-lib');
+  if (!box) return;
+  try {
+    const d = await api('/ai/batches');
+    box.innerHTML = aiLibHtml(d);
+  } catch (e) {
+    box.textContent = '读取失败：' + e.message;
+  }
+}
+
+function renderDraft() {
+  const wrap = document.getElementById('st-ai-edit');
+  const list = document.getElementById('st-ai-list');
+  const cnt = document.getElementById('st-ai-count');
+  if (!wrap || !list) return;
+  if (!AiDraft.items.length) {
+    wrap.hidden = true;
+    list.innerHTML = '';
+    return;
+  }
+  wrap.hidden = false;
+  if (cnt) cnt.textContent = AiDraft.items.length + ' 条';
+  list.innerHTML = AiDraft.items.map((it, i) => `
+    <div class="ai-row${it.kind === 'greet' ? ' is-greet' : ''}">
+      <span class="ai-row-no">${i + 1}</span>
+      <span class="ai-row-tag">${esc(it.tag || '提醒')}</span>
+      <textarea class="inp ai-row-tx" rows="2" data-i="${i}"
+        oninput="AiDraft.items[${i}].text=this.value">${esc(it.text || '')}</textarea>
+      <button class="btn sm danger" onclick="dropDraft(${i})">删除</button>
+    </div>`).join('');
+}
+
+function dropDraft(i) {
+  AiDraft.items.splice(i, 1);
+  renderDraft();
+}
+
+function clearCopies() {
+  AiDraft.items = [];
+  renderDraft();
+  const tip = document.getElementById('st-ai-gen-tip');
+  if (tip) tip.textContent = '已放弃这批，没有入库。';
+}
+
+async function generateCopies() {
+  const btn = document.getElementById('st-ai-gen');
+  const tip = document.getElementById('st-ai-gen-tip');
+  const ask = document.getElementById('st-ai-ask');
+  if (!btn) return;
+
+  btn.disabled = true;
+  if (tip) tip.textContent = '正在请求模型生成 50 条，大概要 30～90 秒，别关页面…';
+  try {
+    const d = await api('/ai/generate', 'POST', { prompt: (ask && ask.value || '').trim() });
+    AiDraft.items = (d.items || []).map(it => ({ kind: it.kind, tag: it.tag, text: it.text }));
+    renderDraft();
+    if (tip) tip.textContent = `生成好了，共 ${d.count} 条（${d.model}）。可以逐条改，改完点「保存此话术」才会入库。`;
+  } catch (e) {
+    if (tip) tip.textContent = '';
+    toast(e.message || '生成失败', 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function saveCopies() {
+  const tip = document.getElementById('st-ai-save-tip');
+  const items = AiDraft.items.filter(it => String(it.text || '').trim());
+  if (!items.length) { toast('没有可保存的内容', 'err'); return; }
+  if (tip) tip.textContent = '正在保存…';
+  try {
+    const d = await api('/ai/copies', 'POST', { items });
+    AiDraft.items = [];
+    renderDraft();
+    if (tip) tip.textContent = '';
+    const gtip = document.getElementById('st-ai-gen-tip');
+    if (gtip) gtip.textContent = `已入库 ${d.count} 条（批次 ${d.batchId}）。员工登录页明天开始用这批。`;
+    toast(`已保存 ${d.count} 条`, 'ok');
+    loadAiLib();
+  } catch (e) {
+    if (tip) tip.textContent = '';
+    toast(e.message || '保存失败', 'err');
+  }
+}
+
+/**
+ * 设置页的 AI 测试：拿输入框里当前的地址/模型/密钥真发一次请求，
+ * 结果（或错误原因）直接写进回答框，不用先保存。
+ */
+async function testAI() {
+  const out = document.getElementById('st-ai-out');
+  const btn = document.getElementById('st-ai-btn');
+  const q = document.getElementById('st-ai-q');
+  const base = document.getElementById('st-ai-base');
+  const key = document.getElementById('st-ai-key');
+  const model = document.getElementById('st-ai-model');
+  if (!out || !btn || !base || !key || !model) {
+    toast('页面还是旧版本，按 Ctrl+F5 刷新一下再试', 'err');
+    return;
+  }
+
+  out.classList.remove('is-ok', 'is-err');
+  out.value = '正在请求…';
+  btn.disabled = true;
+  try {
+    const d = await api('/ai/test', 'POST', {
+      prompt: (q && q.value || '').trim(),
+      base: base.value.trim(),
+      key: key.value.trim(),
+      model: model.value.trim()
+    });
+    const u = d.usage || {};
+    const meta = [d.model, d.ms + 'ms'];
+    if (u.total_tokens) meta.push(u.total_tokens + ' tokens');
+    out.value = String(d.reply || '').trim() + '\n\n—— ' + meta.join(' · ');
+    out.classList.add('is-ok');
+  } catch (e) {
+    out.value = '不通\n' + (e.message || '未知错误');
+    out.classList.add('is-err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function saveSettings() {
-  const body = {
-    company_name: document.getElementById('st-company').value,
-    company_phone: document.getElementById('st-phone').value,
-    tax_no: document.getElementById('st-tax').value,
-    company_address: document.getElementById('st-addr').value,
-    sn_prefix_IN: document.getElementById('st-p-in').value,
-    sn_prefix_OUT: document.getElementById('st-p-out').value,
-    sn_prefix_SRET: document.getElementById('st-p-sret').value,
-    sn_prefix_PRET: document.getElementById('st-p-pret').value,
-    sn_prefix_CHECK: document.getElementById('st-p-check').value,
-    sn_prefix_QUOTE: document.getElementById('st-p-quote').value,
-    sn_prefix_CONTRACT: document.getElementById('st-p-contract').value,
-    min_waste: document.getElementById('st-waste').value,
-    quote_valid_days: document.getElementById('st-quote-days').value,
-    need_approval: document.getElementById('st-approval').value,
-    login_captcha: document.getElementById('st-captcha').value,
-    seal_image: AdminState.seal.image || '',
-    seal_size_mm: document.getElementById('st-seal-mm').value
+  // 按 id 取值：浏览器缓存了旧版页面时，某个输入框可能根本不存在，
+  // 以前这里会直接抛错、整次保存静默失败（看着像点了没反应）。
+  // 现在缺哪个就跳过哪个，其余照常保存。
+  const val = id => {
+    const el = document.getElementById(id);
+    return el ? el.value : undefined;
   };
+  const body = {
+    company_name: val('st-company'),
+    company_phone: val('st-phone'),
+    tax_no: val('st-tax'),
+    company_address: val('st-addr'),
+    sn_prefix_IN: val('st-p-in'),
+    sn_prefix_OUT: val('st-p-out'),
+    sn_prefix_SRET: val('st-p-sret'),
+    sn_prefix_PRET: val('st-p-pret'),
+    sn_prefix_CHECK: val('st-p-check'),
+    sn_prefix_QUOTE: val('st-p-quote'),
+    sn_prefix_CONTRACT: val('st-p-contract'),
+    min_waste: val('st-waste'),
+    quote_valid_days: val('st-quote-days'),
+    need_approval: val('st-approval'),
+    login_captcha: val('st-captcha'),
+    // 这三个要区分「框不存在」和「框是空的」：框存在但清空 = 用户想删掉配置；
+    // 密钥清空后端会当成「不修改」，所以留空不会误删已配好的密钥。
+    ai_base: val('st-ai-base') === undefined ? undefined : val('st-ai-base').trim(),
+    ai_model: val('st-ai-model') === undefined ? undefined : val('st-ai-model').trim(),
+    ai_key: val('st-ai-key') === undefined ? undefined : val('st-ai-key').trim(),
+    seal_image: AdminState.seal.image || '',
+    seal_size_mm: val('st-seal-mm')
+  };
+  for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
   try {
     await api('/settings', 'PUT', body);
     // 立刻同步到内存，合同预览/打印马上就能看到新印章，不用重新登录
     App.seal = { image: body.seal_image, size_mm: Number(body.seal_size_mm) || 40 };
+    // AI 三个框清空会让用户以为没存上，保存成功后留一个提示
+    const keyBox = document.getElementById('st-ai-key');
+    if (keyBox && body.ai_key) keyBox.value = '';
     toast('设置已保存', 'ok');
   } catch (e) { toast(e.message, 'err'); }
 }

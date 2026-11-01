@@ -212,6 +212,24 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT
 );
 
+/* ---------------- AI 营销话术库 ----------------
+ * 超管在设置页点「请求 AI 生成」拿 50 条，逐条编辑确认后整批入库。
+ * 只追加不删除：每次保存都是一批新的，老批次留着备查、也能被循环使用。
+ * 员工登录页按「本周第几个工作日」取当天那 10 条（周一 1-10、周二 11-20…），
+ * 周末随机抽 10 条。这样一批 50 条正好覆盖一周 5 个工作日。
+ */
+CREATE TABLE IF NOT EXISTS ai_copies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  created_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ai_copies_batch ON ai_copies(batch_id, seq);
+
 /* ---------------- 报价单 ----------------
  * 独立于 docs 表：报价不动库存、不走审批流，避免影响原有单据逻辑。
  * 物料名称/型号/单位在下单时做快照，物料改名或停用后旧报价单仍能正确打印。

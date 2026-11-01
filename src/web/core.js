@@ -27,7 +27,7 @@ async function api(path, method = 'GET', body) {
   if (!json.ok) {
     const err = new Error(json.message || '操作失败');
     err.retryAfter = json.retryAfter;   // 登录输错太多被锁时的剩余秒数
-    err.captchaFail = json.captchaFail; // 图形验证码不对，前端据此刷新图片
+    err.sliderFail = json.sliderFail;   // 滑块验证没过/过期，前端据此打回重拖
     throw err;
   }
   return json.data;
@@ -186,7 +186,15 @@ const ROLE_NAME = { sales: '销售员', purchaser: '采购员', finance: '财务
 
 function render() {
   const root = document.getElementById('app');
-  if (!App.user) { root.innerHTML = renderLogin(); loadCaptcha(); return; }
+  if (!App.user) {
+    root.innerHTML = renderLogin();
+    loadLoginSlider();
+    // 左侧装饰：时钟 + 当日天气 + 话术流（天气/AI 失败都不影响登录）
+    if (typeof startClock === 'function') startClock();
+    if (typeof loadLoginWeather === 'function') loadLoginWeather();
+    if (typeof loadLoginStream === 'function') loadLoginStream();
+    return;
+  }
 
   // 当前路由若没有权限，回落到看板，避免渲染出空白页
   const allowed = new Set();
@@ -231,66 +239,35 @@ function findTitle(key) {
 }
 
 /* ---------------- 登录 ---------------- */
-/* 图形验证码：登录页每次渲染/刷新都重新取一张，服务端一次性校验 */
-const Captcha = { id: '', off: false };
-
-async function loadCaptcha() {
-  const box = document.getElementById('lg-cap');
-  if (!box) return;
-  // 整个「图形验证码」这一行（含输入框）在关闭验证码时要一起藏起来
-  const field = typeof box.closest === 'function' ? box.closest('.login-field') : null;
-  const sub = document.querySelector('.login-right > p');
-  const setSub = t => { if (sub) sub.textContent = t; };
-  box.innerHTML = '<span class="login-cap-loading">加载中…</span>';
-  try {
-    const d = await api('/auth/captcha');
-    if (!d || d.enabled === false) {
-      Captcha.off = true;
-      Captcha.id = '';
-      if (field) field.style.display = 'none';
-      setSub('请输入账号和密码');
-      return;
-    }
-    Captcha.off = false;
-    Captcha.id = d.id;
-    if (field) field.style.display = '';
-    setSub('请输入账号、密码和图形验证码');
-    // 用 img 包一层：SVG 以图片方式渲染，不会执行任何脚本
-    box.innerHTML = `<img alt="图形验证码" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(d.svg)}">`;
-  } catch (e) {
-    Captcha.id = '';
-    box.innerHTML = '<span class="login-cap-loading">加载失败，点击重试</span>';
-  }
-}
+/* 滑块验证的状态在 login.js 的 LoginSlider 里 */
 
 /* 登录失败时把已填的账号密码回填，用户改一个字就能重试，不用重打 */
 function renderLogin(err, username, password) {
+  // 左侧的问候、天气、话术由 login.js 提供，重渲染时保持同一批文案
+  const left = typeof loginLeftHtml === 'function' ? loginLeftHtml() : '<div class="login-left"></div>';
   return `<div class="login">
-    <div class="login-left">
-      <div>
-        <h1>让每一支胶带<br><span>都有账可查</span></h1>
-        <p>入库、出库、母卷分切、库存流水、应收应付，全部在一套系统里跑通。销售看不到成本，财务看得到利润，谁能删数据由超级管理员说了算。</p>
-      </div>
-      <footer>河南万楼商贸有限公司 · 进销存系统</footer>
-    </div>
+    ${left}
     <div class="login-right">
-      <h2>登录</h2>
-      <p>请输入账号、密码和图形验证码</p>
+      <div class="login-form-h">
+        <h2>登录</h2>
+        <p>请输入账号和密码，并拖动滑块完成验证</p>
+      </div>
       ${err ? `<div class="login-err">${esc(err)}</div>` : ''}
       <div class="login-field"><label>账号</label><input id="lg-u" autocomplete="username" value="${esc(username || '')}"></div>
       <div class="login-field"><label>密码</label><input id="lg-p" type="password" autocomplete="current-password"
         value="${esc(password || '')}"
         onkeydown="if(event.key==='Enter')doLogin()"></div>
-      <div class="login-field"><label>图形验证码</label>
-        <div class="login-cap">
-          <input id="lg-c" autocomplete="off" maxlength="4" placeholder="输入右侧 4 位字符"
-            onkeydown="if(event.key==='Enter')doLogin()">
-          <div class="login-cap-img" id="lg-cap" onclick="loadCaptcha()" title="看不清？点击换一张"></div>
+      <div class="login-field"><label>安全验证</label>
+        <div class="lg-slider" id="lg-slider">
+          <div class="lg-slider-fill" id="lg-sl-fill"></div>
+          <span class="lg-slider-text" id="lg-sl-text">按住滑块，拖动到最右</span>
+          <div class="lg-slider-handle" id="lg-sl-handle"></div>
         </div>
       </div>
       <button class="login-btn" onclick="doLogin()">登 录</button>
-      <div class="login-tip">
-        首次使用请输入超级管理员账号 admin，密码 admin123，登录后请立即修改密码。
+      <div class="login-help">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.8v.2"/></svg>
+        <span>忘记密码找公司管理员重置；账号停用、权限不对也找管理员。</span>
       </div>
     </div>
   </div>`;
@@ -323,19 +300,21 @@ async function doLogin() {
   if (loginLockTimer) return; // 倒计时没走完，点了也不发请求
   const u = document.getElementById('lg-u').value.trim();
   const p = document.getElementById('lg-p').value;
-  const cEl = document.getElementById('lg-c');
-  const c = cEl ? cEl.value.trim() : '';
+  const sl = typeof LoginSlider !== 'undefined' ? LoginSlider : null;
   const rerender = msg => {
     document.getElementById('app').innerHTML = renderLogin(msg, u, p);
-    loadCaptcha(); // 验证码是一次性的，换了页面就得换一张
+    loadLoginSlider(); // 已验证过就不用再拖一次
+    if (typeof startClock === 'function') startClock();
+    if (typeof loadLoginWeather === 'function') loadLoginWeather(); // 有缓存，不会重复请求
+    if (typeof loadLoginStream === 'function') loadLoginStream();
     const pw = document.getElementById('lg-p');
     if (pw) { pw.focus(); pw.setSelectionRange(pw.value.length, pw.value.length); }
   };
   if (!u || !p) { rerender('请输入账号和密码'); return; }
-  if (!Captcha.off && !c) { rerender('请输入图形验证码'); return; }
+  if (sl && sl.on && !sl.done) { rerender('请先把滑块拖到最右完成验证'); return; }
   try {
     const d = await api('/auth/login', 'POST', {
-      username: u, password: p, captcha_id: Captcha.id, captcha_code: c
+      username: u, password: p, slider_token: sl ? sl.token : ''
     });
     if (loginLockTimer) { clearInterval(loginLockTimer); loginLockTimer = null; }
     App.token = d.token;
@@ -346,10 +325,10 @@ async function doLogin() {
   } catch (e) {
     rerender(e.message);
     if (e.retryAfter) startLoginLock(e.retryAfter);
-    // 验证码输错/过期：把光标放回验证码框，省得用户再去点
-    if (e.captchaFail) {
-      const el = document.getElementById('lg-c');
-      if (el) { el.value = ''; el.focus(); }
+    // 滑块验证没过/过期：打回未验证状态，重新拖
+    if (e.sliderFail && sl) {
+      sl.reset();
+      loadLoginSlider(true);
     }
   }
 }
@@ -387,6 +366,9 @@ async function logout(silent) {
   try { if (!silent) await api('/auth/logout', 'POST'); } catch {}
   App.token = ''; App.user = null; App.perms = new Set();
   localStorage.removeItem('wl_token');
+  // 下次进登录页换一批问候语和话术，滑块也要重新拖
+  if (typeof LoginDecor !== 'undefined') LoginDecor.reset();
+  if (typeof LoginSlider !== 'undefined') LoginSlider.reset();
   render();
 }
 
