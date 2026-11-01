@@ -281,15 +281,17 @@ console.log('\n--- 弹窗结构 ---\n');
       if (footAt > bodyAt && saveAt > footAt) pass('取消/存为草稿/保存并发出 位于弹窗下方');
       else fail(`底部按钮位置异常：dlg-body=${bodyAt} dlg-foot=${footAt} 按钮=${saveAt}`);
 
-      // 单价提示：灰字在输入框下方，输入框本身不预填
-      if (!html.includes('cell-price-hint')) {
-        fail('报价单单价下方没有提示容器');
-      } else if (!html.includes('上次报价 ¥88.00，请手动填写')) {
-        fail('单价下方没有显示「上次报价 ¥88.00，请手动填写」');
+      // 单价提示：提示写在输入框内的 placeholder 里，不占行高；输入框本身不预填
+      if (html.includes('cell-price-hint')) {
+        fail('单价提示仍堆在输入框下方，会把该行输入框顶得高低不齐');
+      } else if (!html.includes('placeholder="上次报价 ¥88.00"')) {
+        fail('单价输入框内没有 placeholder 提示「上次报价 ¥88.00」');
       } else if (!html.includes('value=""')) {
         fail('单价输入框被自动填值了，应留空等业务员手填');
+      } else if (!html.includes('placeholder="无历史单价"')) {
+        fail('没有历史价的物料应提示「无历史单价」');
       } else {
-        pass('选物料后单价留空，下方灰字提示上次单价');
+        pass('选物料后单价留空，提示语写在输入框内');
       }
     }
   } catch (e) {

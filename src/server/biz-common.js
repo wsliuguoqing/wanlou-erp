@@ -149,8 +149,8 @@ function lastPriceHint(materialId, kind = 'quote') {
     const p = fn();
     if (p > 0) return { price: p, source };
   }
-  if (snap.sale_price > 0) return { price: round2(snap.sale_price), source: '物料默认售价' };
-  if (snap.cost > 0) return { price: round2(snap.cost * 1.4), source: '无历史价，成本×1.4 参考' };
+  if (snap.sale_price > 0) return { price: round2(snap.sale_price), source: '默认售价' };
+  if (snap.cost > 0) return { price: round2(snap.cost * 1.4), source: '成本参考' };
   return { price: 0, source: '' };
 }
 

@@ -35,7 +35,7 @@ page('quotes', () => {
   const stats = d.stats || {};
   return `
     <h1 class="pg">报价单</h1>
-    <p class="pg-sub">销售可直接给客户报价：选物料后单价下方会提示该物料上次报价，单价由业务员手工填写，可预览、打印、导出，也可用模板批量导入${App.user.role === 'sales' ? '（只显示你开的报价单）' : ''}</p>
+    <p class="pg-sub">销售可直接给客户报价：选物料后单价框内会提示该物料上次报价，单价由业务员手工填写，可预览、打印、导出，也可用模板批量导入${App.user.role === 'sales' ? '（只显示你开的报价单）' : ''}</p>
     <div class="stats">
       <div class="stat"><div class="stat-label">今日报价单</div><div class="stat-val">${stats.todayCount || 0}<span class="stat-unit">张</span></div>
         <div class="stat-sub">金额 ${money(stats.todayAmount || 0)}</div></div>
@@ -150,10 +150,10 @@ function renderQuoteForm() {
       <input class="num" type="number" min="0" step="0.001" value="${it.qty ?? ''}"
         oninput="onlyPositive(this,3);setQuoteItem(${i},'qty',this.value)" onblur="normalizeNum(this)"></div></td>
     <td style="width:64px" class="hint c">${esc(it.unit || '')}</td>
-    <td style="width:130px">
+    <td style="width:150px">
       <input class="num" type="number" min="0" step="0.01" value="${it.price ?? ''}"
+        placeholder="${esc(quotePriceHint(it))}" title="${esc(quotePriceHint(it, true))}"
         oninput="onlyPositive(this,2);setQuoteItem(${i},'price',this.value)" onblur="normalizeNum(this)">
-      <div class="hint cell-price-hint">${quotePriceHint(it)}</div>
     </td>
     <td class="r num cell-q-amount" style="width:100px">${money((Number(it.qty) || 0) * (Number(it.price) || 0))}</td>
     <td style="width:150px"><input class="text" value="${esc(it.remark || '')}" placeholder="备注"
@@ -190,7 +190,7 @@ function renderQuoteForm() {
         ${itemRows || `<tr><td colspan="7" class="empty" style="padding:24px">还没有明细，点下面的按钮添加物料</td></tr>`}
         <tr><td colspan="7" style="padding:8px 6px">
           <button class="btn sm" onclick="addQuoteItem()">＋ 添加物料</button>
-          <span class="hint" style="margin-left:10px">选物料后单价下方会提示上次报价，单价需手工填写</span>
+          <span class="hint" style="margin-left:10px">选物料后单价框内会提示上次报价，单价需手工填写</span>
         </td></tr>
       </tbody>
     </table>
@@ -316,12 +316,13 @@ async function applyQuoteMaterial(index, materialId) {
   } catch (e) { toast(e.message, 'err'); }
 }
 
-/** 单价输入框下方的灰色小字：只提示，不填值 */
-function quotePriceHint(it) {
+/** 单价输入框内的灰色占位提示：只提示，不填值。full=true 时带「请手动填写」用于悬停说明 */
+function quotePriceHint(it, full) {
   const h = it.price_hint;
-  if (!h) return '';
-  if (!(Number(h.price) > 0)) return '该物料没有历史单价，请手动填写';
-  return `${esc(h.source)} ¥${money(h.price)}，请手动填写`;
+  if (!h) return it.material_id ? '无历史单价' : '';
+  if (!(Number(h.price) > 0)) return '无历史单价';
+  const base = `${h.source} ¥${money(h.price)}`;
+  return full ? `${base}，请手动填写` : base;
 }
 
 /* ---------- 保存 ---------- */

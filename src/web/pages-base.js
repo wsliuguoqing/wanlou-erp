@@ -555,7 +555,7 @@ function editMaterial(id) {
       <div class="field"><label>默认售价</label>
         <input class="inp num" id="m-saleprice" type="number" min="0" step="0.01" value="${Number(m.sale_price) > 0 ? m.sale_price : ''}"
           oninput="onlyPositive(this,2)" placeholder="如 88.00"
-          title="报价单/出库单选该物料时，作为「上次单价」提示显示在输入框下方，不自动填入；留空则取上次报价或成交价">
+          title="报价单/出库单选该物料时，作为「上次单价」提示显示在单价输入框内，不自动填入；留空则取上次报价或成交价">
         <span class="hint">选物料时作提示显示，不自动填入</span></div>
       <div class="field" id="m-subunit-f" style="display:none">
         <label>零单位 *</label>

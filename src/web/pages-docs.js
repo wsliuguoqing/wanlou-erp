@@ -374,6 +374,10 @@ function renderDocForm(key) {
       ? `换算：1 ${m.unit} = ${qty(m.base_width)} ${m.sub_unit}`
       : isRollMaster ? `母卷宽度：${qty(m.base_width)} mm` : '';
     const priceLabel = itemPriceLabel(m, it, key);
+    // 单价提示只放在输入框内的 placeholder 里，不占额外高度，免得把输入框顶偏
+    const pHint = priceHintText(it, key);
+    const pTitle = pHint ? `${priceLabel}；提示：${pHint}，请手动填写` : priceLabel;
+    const priceSuffix = isPackSplit ? priceLabel.split('/').slice(1).join('/') || m.unit : '';
     return `<tr data-row="${i}">
       <td style="width:250px">
         <button class="btn sm" style="width:100%;text-align:left" onclick="pickMaterial(${i},'${key}')">
@@ -386,19 +390,21 @@ function renderDocForm(key) {
         ? `<td style="width:100px"><div style="display:flex;align-items:center;gap:4px"><input class="num" type="number" min="0" step="1" placeholder="宽度" value="${it.cut_width || ''}"
             oninput="onlyPositive(this,0);setItem(${i},'cut_width',this.value,'${key}')" onblur="normalizeNum(this)" title="分切宽度，留空或 0 表示整支出库"><span class="hint">mm</span></div></td>`
         : '<td style="width:92px" class="hint">—</td>') : ''}
-      ${isPackSplit ? `<td style="min-width:210px"><div style="display:flex;gap:6px">
-        <label class="hint" style="flex:1">整数量<div style="display:flex;align-items:center;gap:3px"><input class="num" type="number" min="0" step="${wholeQtyStep}" value="${it.qty_whole ?? ''}"
-          oninput="onlyPositive(this,${wholeQtyDecimals});setItem(${i},'qty_whole',this.value,'${key}')" onblur="normalizeNum(this)"><span>${esc(m.unit)}</span></div></label>
-        <label class="hint" style="flex:1">拆分数量<div style="display:flex;align-items:center;gap:3px"><input class="num" type="number" min="0" step="${smallStep}" value="${it.qty_sub ?? ''}"
-          oninput="onlyPositive(this,${smallDecimals});setItem(${i},'qty_sub',this.value,'${key}')" onblur="normalizeNum(this)"><span>${esc(m.sub_unit)}</span></div></label>
+      ${isPackSplit ? `<td style="min-width:210px"><div class="qty-split">
+        <label class="qty-split-item" title="整${esc(m.unit)}数，按${esc(m.unit)}计"><input class="num" type="number" min="0" step="${wholeQtyStep}" value="${it.qty_whole ?? ''}" placeholder="整数量"
+          oninput="onlyPositive(this,${wholeQtyDecimals});setItem(${i},'qty_whole',this.value,'${key}')" onblur="normalizeNum(this)"><span>${esc(m.unit)}</span></label>
+        <label class="qty-split-item" title="拆零数量，按${esc(m.sub_unit)}计"><input class="num" type="number" min="0" step="${smallStep}" value="${it.qty_sub ?? ''}" placeholder="拆零数量"
+          oninput="onlyPositive(this,${smallDecimals});setItem(${i},'qty_sub',this.value,'${key}')" onblur="normalizeNum(this)"><span>${esc(m.sub_unit)}</span></label>
         </div><div class="hint cell-qty-total">合计 ${qty(itemQuantity(it, m))} ${esc(m.sub_unit)}</div></td>`
-        : `<td style="width:106px"><div style="display:flex;align-items:center;gap:4px"><input class="num" type="number" min="0" step="${qtyStep}" value="${it.qty || ''}"
-          oninput="onlyPositive(this,${qtyDec});setItem(${i},'qty',this.value,'${key}')" onblur="normalizeNum(this)"><span class="hint">${esc(m.unit || '')}</span></div></td>`}
-      <td style="width:138px"><input class="num ${it._priceWarn ? 'warn' : ''}" type="number" min="0" step="0.01" value="${it.price ?? ''}" title="${esc(priceLabel)}"
-        oninput="onlyPositive(this,2);setItem(${i},'price',this.value,'${key}')" onblur="normalizeNum(this)">
-        ${key === 'out' ? `<div class="hint cell-price-hint">${priceHintHtml(it)}</div>` : ''}
-        ${isPackSplit ? `<div class="hint cell-price-unit">${esc(priceLabel)}</div>` : ''}
-        ${key === 'in' && can('price.view') ? `<div class="hint cell-best" data-mid="${m.id || ''}"></div>` : ''}</td>
+        : `<td style="width:106px"><div class="qty-split"><input class="num" type="number" min="0" step="${qtyStep}" value="${it.qty || ''}"
+          oninput="onlyPositive(this,${qtyDec});setItem(${i},'qty',this.value,'${key}')" onblur="normalizeNum(this)"><span>${esc(m.unit || '')}</span></div></td>`}
+      <td style="width:168px"><div class="cell-price-row">
+        <input class="num ${it._priceWarn ? 'warn' : ''}${key === 'in' && can('price.view') ? ' cell-best' : ''}" type="number" min="0" step="0.01"
+          value="${it.price ?? ''}" data-mid="${key === 'in' ? (m.id || '') : ''}"
+          placeholder="${esc(pHint)}" title="${esc(pTitle)}"
+          oninput="onlyPositive(this,2);setItem(${i},'price',this.value,'${key}')" onblur="normalizeNum(this)">
+        ${priceSuffix ? `<span class="hint cell-price-unit">元/${esc(priceSuffix)}</span>` : ''}
+      </div></td>
       <td class="r num cell-amount" style="width:110px">${money(amount)}</td>
       ${showCost ? `<td class="r num cell-cost-price" style="width:104px;color:var(--muted)">${formatCostWithUnit(costPrice, m)}</td>
       <td class="r num cell-cost-amount" style="width:104px;color:var(--muted)">${formatCost(costAmount)}</td>` : ''}
@@ -505,17 +511,20 @@ function changeDocSource(value, key) {
   renderDocForm(key);
 }
 
-/** 入库单比价：把每个物料的最低价供应商提示到单价下方 */
+/** 入库单比价：把每个物料的最低价供应商提示到单价框内（placeholder），不额外占行高 */
 async function refreshInboundCompare() {
   const ids = [...new Set(Draft.data.items.map(i => Number(i.material_id)).filter(Boolean))];
   if (!ids.length) return;
   try {
     const d = await api('/supplier-prices/compare?material_ids=' + ids.join(','));
-    document.querySelectorAll('.cell-best').forEach(el => {
+    document.querySelectorAll('input.cell-best').forEach(el => {
       const best = d.map[Number(el.dataset.mid)];
-      el.innerHTML = best
-        ? `最低 ${money(best.price)} · ${esc(best.supplier_name)}`
-        : '未维护供应商价格';
+      if (best) {
+        el.placeholder = `最低 ¥${money(best.price)}`;
+        el.title = `供应商最低价 ¥${money(best.price)} · ${best.supplier_name}`;
+      } else {
+        el.placeholder = '未维护供应商价格';
+      }
     });
   } catch { /* 没有价格权限或接口失败时静默 */ }
 }
@@ -847,12 +856,13 @@ async function applyMaterial(index, materialId, key) {
   renderDocForm(key);
 }
 
-/** 单价输入框下方的灰色小字：只提示，不填值 */
-function priceHintHtml(it) {
+/** 单价输入框内的灰色占位提示：只提示，不填值 */
+function priceHintText(it, key) {
+  if (key !== 'out') return '';
   const h = it.price_hint;
-  if (!h) return '';
-  if (!(Number(h.price) > 0)) return '该物料没有历史单价，请手动填写';
-  return `${esc(h.source)} ¥${money(h.price)}，请手动填写`;
+  if (!h) return it.material_id ? '无历史单价' : '';
+  if (!(Number(h.price) > 0)) return '无历史单价';
+  return `${h.source} ¥${money(h.price)}`;
 }
 
 async function saveDoc(key, submit) {
