@@ -118,6 +118,38 @@ for (const k of menuKeys) {
   }
 }
 
+/* 事件处理器引用的函数是否都真的定义了（函数名打错是前端最容易出的运行时错误） */
+console.log('\n--- 事件处理器 ---\n');
+{
+  const SKIP = new Set(['event', 'this', 'return', 'if', 'typeof', 'void']);
+  const seen = new Set();
+  const missing = [];
+
+  const check = (fn, where) => {
+    if (SKIP.has(fn) || seen.has(fn)) return;
+    seen.add(fn);
+    let t = 'undefined';
+    try { t = vm.runInContext('typeof ' + fn, sandbox); } catch { t = 'undefined'; }
+    if (t !== 'function') missing.push(`${fn}（${where}）`);
+  };
+
+  // 1) 渲染出来的 HTML（初始页面）
+  for (const k of menuKeys) {
+    if (typeof PAGES[k] !== 'function') continue;
+    let html;
+    try { html = PAGES[k](); } catch { continue; }
+    for (const m of String(html).matchAll(/\son[a-z]+="([A-Za-z_$][\w$]*)\(/g)) check(m[1], k + ' 页面');
+  }
+  // 2) 源码文本（弹窗、卡片等渲染时才拼出来的 HTML 也在里面）
+  for (const f of FILES) {
+    const code = fs.readFileSync(path.join(WEB, f), 'utf8');
+    for (const m of code.matchAll(/\son[a-z]+="([A-Za-z_$][\w$]*)\(/g)) check(m[1], f);
+  }
+
+  if (missing.length) fail('以下事件处理器未定义：' + missing.join('、'));
+  else pass(`${seen.size} 个事件处理器函数全部已定义`);
+}
+
 /* afterRender */
 console.log('\n--- afterRender ---\n');
 let withAfter = 0;
