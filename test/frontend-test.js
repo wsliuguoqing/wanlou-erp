@@ -211,6 +211,90 @@ try {
 
 sandbox.document.getElementById = origGet;
 
+/* 弹窗结构：底部按钮必须真的在弹窗容器内
+   （曾因模板多写一个 </div>，弹窗提前闭合，三个按钮跑到遮罩层上、显示在弹窗右上角） */
+console.log('\n--- 弹窗结构 ---\n');
+{
+  const store = {};
+  const elOf = (id) => {
+    if (!store[id]) {
+      store[id] = {
+        id, innerHTML: '', value: '', textContent: '', disabled: false, style: {},
+        classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+        focus() {}, setSelectionRange() {}, addEventListener() {},
+        appendChild() {}, removeChild() {}, remove() {},
+        querySelector: () => null, querySelectorAll: () => [],
+        getAttribute: () => null, setAttribute() {}
+      };
+    }
+    return store[id];
+  };
+  const sb = {
+    console,
+    document: {
+      getElementById: elOf,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => elOf('__t'),
+      addEventListener() {},
+      body: elOf('__body')
+    },
+    window: { addEventListener() {}, scrollTo() {}, location: { href: '' }, matchMedia: () => ({ matches: false, addEventListener() {} }) },
+    localStorage: { getItem: () => '', setItem() {}, removeItem() {} },
+    fetch: async () => ({ status: 200, json: async () => ({ ok: true, data: {} }) }),
+    setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams,
+    Blob: class { constructor() {} }, location: { reload() {} }
+  };
+  sb.globalThis = sb;
+  vm.createContext(sb);
+  try {
+    for (const f of ['core.js', 'pages-quote.js']) {
+      vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), sb, { filename: f });
+    }
+    vm.runInContext(`
+      QuoteState.customers = [{ id: 1, name: '客户A' }];
+      QuoteState.materials = [];
+      QuoteState.editing = null;
+      QuoteState.draft = { customer_id: 1, quote_date: '2026-01-01', valid_days: 30, discount: 0,
+        remark: '', contact: '', phone: '', address: '', status: 'draft',
+        items: [{ material_id: 1, name: '胶带', model: '', spec: '', unit: '卷', qty: 1, price: 1, remark: '' }] };
+      renderQuoteForm();
+    `, sb, { filename: 'renderQuoteForm' });
+
+    const html = (store['modal-root'] && store['modal-root'].innerHTML) || '';
+    if (!html.includes('dlg-foot')) {
+      fail('报价单弹窗没有渲染出底部按钮区');
+    } else {
+      const open = (html.match(/<div\b/g) || []).length;
+      const close = (html.match(/<\/div>/g) || []).length;
+      if (open === close) pass(`报价单弹窗标签配对正确（${open} 开 / ${close} 闭）`);
+      else fail(`报价单弹窗标签不配对：${open} 开 / ${close} 闭，按钮会跑到弹窗外`);
+
+      const bodyAt = html.indexOf('class="dlg-body"');
+      const footAt = html.indexOf('class="dlg-foot"');
+      const saveAt = html.indexOf('存为草稿');
+      if (footAt > bodyAt && saveAt > footAt) pass('取消/存为草稿/保存并发出 位于弹窗下方');
+      else fail(`底部按钮位置异常：dlg-body=${bodyAt} dlg-foot=${footAt} 按钮=${saveAt}`);
+    }
+  } catch (e) {
+    fail('渲染报价单弹窗抛错：' + e.message);
+  }
+}
+
+/* 静态标签配对：模板里多写或漏写 </div> 就是上面那类错位的根源 */
+console.log('\n--- 模板标签配对 ---\n');
+{
+  const bad = [];
+  for (const f of FILES) {
+    const src = fs.readFileSync(path.join(WEB, f), 'utf8');
+    const o = (src.match(/<div\b/g) || []).length;
+    const c = (src.match(/<\/div>/g) || []).length;
+    if (o !== c) bad.push(`${f}（${o} 开 / ${c} 闭）`);
+  }
+  if (bad.length) fail('以下文件 div 标签不配对：' + bad.join('、'));
+  else pass(`${FILES.length} 个页面文件 div 标签配对正确`);
+}
+
 console.log('\n========== 检查结束 ==========');
 console.log(failed ? `发现 ${failed} 个问题` : '全部通过');
 console.log('');

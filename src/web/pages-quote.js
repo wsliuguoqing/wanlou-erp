@@ -197,7 +197,7 @@ function renderQuoteForm() {
     <div class="totals-area" style="display:flex;justify-content:flex-end;align-items:flex-end;gap:26px;padding:14px 4px 2px;border-top:1px solid var(--line-2);margin-top:8px">
       <div><div class="hint">优惠金额</div>
         <input class="inp num" style="width:110px;text-align:right" type="number" min="0" step="0.01" value="${d.discount || ''}"
-          oninput="onlyPositive(this,2);QuoteState.draft.discount=Number(this.value)||0;refreshQuoteTotals()"></div></div>
+          oninput="onlyPositive(this,2);QuoteState.draft.discount=Number(this.value)||0;refreshQuoteTotals()"></div>
       <div style="text-align:right"><div class="hint">明细合计</div><b class="num" id="q-sum">${money(sum)}</b></div>
       <div style="text-align:right"><div class="hint">应收合计</div><b class="num" id="q-total" style="font-size:17px">${money(total)}</b></div>
     </div>
