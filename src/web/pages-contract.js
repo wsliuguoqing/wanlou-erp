@@ -272,8 +272,8 @@ function contractA4(c) {
     </table>
     <div class="terms"><p>经甲乙双方友好协商，就乙方向甲方采购下列货物达成如下协议：</p></div>
     <table class="grid">
-      <thead><tr><th style="width:28px">序号</th><th>货物名称</th><th style="width:120px">型号 / 规格</th>
-        <th style="width:52px">数量</th><th style="width:34px">单位</th><th style="width:66px">单价</th>
+      <thead><tr><th style="width:38px">序号</th><th>货物名称</th><th style="width:120px">型号 / 规格</th>
+        <th style="width:52px">数量</th><th style="width:46px">单位</th><th style="width:66px">单价</th>
         <th style="width:78px">金额</th></tr></thead>
       <tbody>${items}</tbody>
     </table>
@@ -292,7 +292,7 @@ function contractA4(c) {
     </div>
     <table class="sign-table">
       <tr>
-        <td>甲方（盖章）：${signed ? '<span class="seal"><b>河南万楼商贸</b>电子签章</span>' : ''}</td>
+        <td>甲方（盖章）：${signed ? sealHtml() : ''}</td>
         <td>乙方（盖章）：</td>
       </tr>
       <tr>

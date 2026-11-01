@@ -482,15 +482,45 @@ route('GET', '/api/reports/trend', async (ctx) => {
 route('GET', '/api/settings', async (ctx) => {
   const rows = db.prepare('SELECT * FROM settings').all();
   const obj = {};
-  for (const r of rows) obj[r.key] = r.value;
+  for (const r of rows) {
+    // 印章图片是几百 KB 的 base64，单独走 /api/settings/seal，免得每次进页面都拉一遍
+    if (r.key === 'seal_image') continue;
+    obj[r.key] = r.value;
+  }
   return { settings: obj };
 });
 
+/** 电子签章图片：合同预览、打印、导出 PDF 都要用，登录后即可读取 */
+route('GET', '/api/settings/seal', async (ctx) => {
+  const get = db.prepare('SELECT value FROM settings WHERE key=?');
+  return {
+    image: get.get('seal_image')?.value || '',
+    size_mm: Number(get.get('seal_size_mm')?.value) || 40
+  };
+});
+
+const SEAL_MAX_BYTES = 300 * 1024; // 原始图片不超过 300KB
+
 route('PUT', '/api/settings', async (ctx) => {
   ctx.need('setting.manage');
+  const body = ctx.body || {};
+
+  // 印章图片：只接受 png/jpeg 的 data URI，并限制大小，避免把库撑大
+  if ('seal_image' in body) {
+    const img = String(body.seal_image || '');
+    if (img && !/^data:image\/(png|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/.test(img)) {
+      bad('印章图片格式不正确，请上传 PNG 或 JPG');
+    }
+    if (img && img.length * 0.75 > SEAL_MAX_BYTES) bad('印章图片太大，请压缩到 300KB 以内');
+  }
+  if ('seal_size_mm' in body) {
+    const n = Number(body.seal_size_mm);
+    if (!(n >= 20 && n <= 60)) bad('印章尺寸请填 20～60 毫米之间');
+  }
+
   const up = db.prepare(`INSERT INTO settings(key,value) VALUES (?,?)
                          ON CONFLICT(key) DO UPDATE SET value=excluded.value`);
-  for (const [k, v] of Object.entries(ctx.body || {})) up.run(k, String(v));
+  for (const [k, v] of Object.entries(body)) up.run(k, String(v));
   logAction(ctx, 'update', 'setting', '修改系统设置');
   return {};
 });

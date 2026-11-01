@@ -589,6 +589,9 @@ function migrate() {
   insSet.run('sn_prefix_QUOTE', 'BJ');
   insSet.run('sn_prefix_CONTRACT', 'HT');
   insSet.run('quote_valid_days', '30');
+  // 电子签章图片（base64 data URI）与盖章尺寸，没上传时为空、退回代码画的样式章
+  insSet.run('seal_image', '');
+  insSet.run('seal_size_mm', '40');
 
   // 公司地址：老库里是空的就补上默认地址，打印模板要用；已填过的不动
   db.prepare("UPDATE settings SET value=? WHERE key='company_address' AND (value IS NULL OR value='')")

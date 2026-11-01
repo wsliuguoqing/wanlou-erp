@@ -1,7 +1,7 @@
 /* 系统管理页面：员工、角色权限、操作日志、系统设置、我的账号 */
 'use strict';
 
-const AdminState = { users: [], roles: null, logs: [], settings: {} };
+const AdminState = { users: [], roles: null, logs: [], settings: {}, seal: { image: '', size_mm: 40 } };
 
 /* ==================== 员工管理 ==================== */
 page('users', () => {
@@ -243,6 +243,7 @@ async function loadOpLogs(reset) {
 /* ==================== 系统设置 ==================== */
 page('settings', () => {
   const s = AdminState.settings || {};
+  const seal = AdminState.seal || { image: '', size_mm: 40 };
   return `
     <h1 class="pg">系统设置</h1>
     <p class="pg-sub">公司信息会打印在单据上；单号前缀修改后只影响新单据</p>
@@ -287,6 +288,29 @@ page('settings', () => {
       <div class="hint" style="margin-top:10px">审批流程关闭后，单据提交即生效并立即改变库存，适合只有你一个人使用系统的场景。</div>
       <div class="hint">图形验证码关闭后，登录只靠「输错 3 次锁 1 分钟」防护；系统对公网开放时建议保持开启。</div>
     </div>
+    <div class="card pad" style="margin-bottom:16px">
+      <div class="sec">电子签章</div>
+      <p class="hint" style="margin-bottom:12px">上传公司印章图片，合同签章后会把这张图盖在「甲方（盖章）」处。没上传时用系统自带的样式章（红圈 + 公司名）。</p>
+      <div style="display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap">
+        <div id="st-seal-preview" style="width:150px;height:150px;border:1px dashed var(--line);border-radius:var(--r);display:flex;align-items:center;justify-content:center;background:#fbfcfb;flex:none">
+          ${sealPreviewHtml(seal)}
+        </div>
+        <div style="flex:1;min-width:260px">
+          <div class="form-grid">
+            <div class="field"><label>印章直径（毫米）</label>
+              <input class="inp num" id="st-seal-mm" type="number" min="20" max="60" value="${esc(seal.size_mm || 40)}"></div>
+          </div>
+          <div class="bar" style="margin-top:12px">
+            <label class="btn" style="cursor:pointer;margin:0">
+              选择印章图片
+              <input type="file" id="st-seal-file" accept="image/png,image/jpeg" style="display:none" onchange="pickSealImage(this)">
+            </label>
+            <button class="btn" onclick="clearSealImage()">移除印章</button>
+          </div>
+          <div class="hint" style="margin-top:10px">支持 PNG / JPG，建议 300KB 以内，PNG 透明底效果最好（背景不透明会盖住合同文字）。选好后要点下方「保存设置」才生效。</div>
+        </div>
+      </div>
+    </div>
     <div class="card pad">
       <div class="sec">数据备份</div>
       <p class="hint" style="margin-bottom:12px">建议每天下班前备份一次。备份文件是完整的数据库文件，换电脑时直接用新文件替换即可。</p>
@@ -302,8 +326,43 @@ async function loadSettings() {
   try {
     const d = await api('/settings');
     AdminState.settings = d.settings;
+    try { AdminState.seal = await api('/settings/seal'); }
+    catch { AdminState.seal = { image: '', size_mm: 40 }; }
     if (App.route === 'settings') document.getElementById('page').innerHTML = PAGES.settings();
   } catch (e) { toast(e.message, 'err'); }
+}
+
+/** 设置页里的印章预览：有图显示图，没图提示未上传 */
+function sealPreviewHtml(seal) {
+  const img = (seal && seal.image) || '';
+  if (img) return `<img src="${img}" style="max-width:130px;max-height:130px;object-fit:contain" alt="印章预览">`;
+  return '<span style="color:var(--faint);font-size:12px;text-align:center">未上传印章<br>合同将使用样式章</span>';
+}
+
+function pickSealImage(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (!/^image\/(png|jpeg)$/.test(f.type)) { input.value = ''; return toast('请选择 PNG 或 JPG 图片', 'err'); }
+  if (f.size > 300 * 1024) {
+    input.value = '';
+    return toast(`图片 ${Math.round(f.size / 1024)}KB 太大了，请压缩到 300KB 以内`, 'err');
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    AdminState.seal.image = String(reader.result);
+    document.getElementById('st-seal-preview').innerHTML = sealPreviewHtml(AdminState.seal);
+    toast('已选择，点「保存设置」后生效', 'ok');
+  };
+  reader.onerror = () => toast('读取图片失败，请换一张试试', 'err');
+  reader.readAsDataURL(f);
+}
+
+function clearSealImage() {
+  AdminState.seal.image = '';
+  document.getElementById('st-seal-preview').innerHTML = sealPreviewHtml(AdminState.seal);
+  const file = document.getElementById('st-seal-file');
+  if (file) file.value = '';
+  toast('已移除印章，点「保存设置」后生效');
 }
 
 async function saveSettings() {
@@ -322,10 +381,14 @@ async function saveSettings() {
     min_waste: document.getElementById('st-waste').value,
     quote_valid_days: document.getElementById('st-quote-days').value,
     need_approval: document.getElementById('st-approval').value,
-    login_captcha: document.getElementById('st-captcha').value
+    login_captcha: document.getElementById('st-captcha').value,
+    seal_image: AdminState.seal.image || '',
+    seal_size_mm: document.getElementById('st-seal-mm').value
   };
   try {
     await api('/settings', 'PUT', body);
+    // 立刻同步到内存，合同预览/打印马上就能看到新印章，不用重新登录
+    App.seal = { image: body.seal_image, size_mm: Number(body.seal_size_mm) || 40 };
     toast('设置已保存', 'ok');
   } catch (e) { toast(e.message, 'err'); }
 }

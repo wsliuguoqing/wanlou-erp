@@ -6,6 +6,7 @@ const App = {
   user: null,
   perms: new Set(),
   settings: {},
+  seal: { image: '', size_mm: 40 }, // 电子签章图片，登录后加载
   cache: {},
   route: 'dashboard'
 };
@@ -359,6 +360,27 @@ async function loadMe() {
   App.perms = new Set(d.permissions);
   // 公司信息用于报价单、合同打印抬头
   try { App.settings = (await api('/settings')).settings || {}; } catch { App.settings = App.settings || {}; }
+  await loadSeal();
+}
+
+/** 电子签章图片单独拉一次：没上传时就是空串，几乎不耗时 */
+async function loadSeal() {
+  try { App.seal = await api('/settings/seal'); }
+  catch { App.seal = { image: '', size_mm: 40 }; }
+}
+
+/**
+ * 合同上的盖章内容
+ * 上传了公司印章图片就盖真图；没上传时退回代码画的样式章（红圈 + 文字），
+ * 这样老合同和没配置印章的环境表现不变
+ */
+function sealHtml() {
+  const seal = App.seal || {};
+  const mm = Number(seal.size_mm) || 40;
+  if (seal.image) {
+    return `<img class="seal-img" src="${seal.image}" style="width:${mm}mm;height:${mm}mm" alt="电子签章">`;
+  }
+  return '<span class="seal"><b>河南万楼商贸</b>电子签章</span>';
 }
 
 async function logout(silent) {
@@ -557,7 +579,7 @@ const A4_CSS = `
   .a4 .meta { display: flex; justify-content: space-between; font-size: 11.5px; margin: 6px 0; }
   .a4 .info { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
   .a4 .info td { border: none; padding: 2px 0; font-size: 11.5px; vertical-align: top; }
-  .a4 .info td.k { width: 68px; color: #333; }
+  .a4 .info td.k { width: 92px; color: #333; white-space: nowrap; }
   .a4 table.grid { width: 100%; border-collapse: collapse; margin-top: 4px; }
   .a4 table.grid th, .a4 table.grid td { border: 1px solid #444; padding: 4px 6px; font-size: 11px; }
   .a4 table.grid th { background: #f1f3f2; font-weight: 600; text-align: center; }
@@ -574,6 +596,8 @@ const A4_CSS = `
     width: 96px; height: 96px; text-align: center; font-size: 10px; line-height: 1.25; padding-top: 20px;
     transform: rotate(-12deg); margin: 6px 0 0 10px; vertical-align: middle; }
   .a4 .seal b { display: block; font-size: 11px; letter-spacing: 1px; }
+  /* 上传的真实印章图片：尺寸由系统设置决定，淡一点更像盖上去的 */
+  .a4 .seal-img { vertical-align: middle; margin: 4px 0 0 10px; opacity: .9; object-fit: contain; }
   .a4 .muted { color: #666; }
   .a4 table.sign-table { width: 100%; border-collapse: collapse; margin-top: 26px; }
   .a4 table.sign-table td { border: none; padding: 4px 0; font-size: 11.5px; width: 50%; vertical-align: bottom; }

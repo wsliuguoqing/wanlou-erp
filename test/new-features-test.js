@@ -307,6 +307,35 @@ async function loginAs(username, password) {
     }
   }
 
+  /* ---------- 7.6 电子签章图片 ---------- */
+  {
+    // 1×1 的透明 PNG，够用来验证存取链路
+    const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const before = await api('/api/settings/seal');
+    assert(typeof before.image === 'string', '签章设置可读取（当前' + (before.image ? '已上传' : '未上传') + '）');
+
+    await api('/api/settings', 'PUT', { seal_image: PNG, seal_size_mm: 45 });
+    const after = await api('/api/settings/seal');
+    assert(after.image === PNG && Number(after.size_mm) === 45, '上传印章图片与尺寸后能读回');
+
+    const all = await api('/api/settings');
+    assert(!('seal_image' in all.settings), '印章图片不随系统设置一起返回，避免每次加载都传大图');
+
+    let rejected = '';
+    try { await api('/api/settings', 'PUT', { seal_image: 'data:text/html;base64,PHNjcmlwdD4=' }); }
+    catch (e) { rejected = e.message; }
+    assert(/图片格式不正确/.test(rejected), '非图片格式的印章会被拒绝');
+
+    let tooBig = '';
+    try { await api('/api/settings', 'PUT', { seal_image: 'data:image/png;base64,' + 'A'.repeat(500 * 1024) }); }
+    catch (e) { tooBig = e.message; }
+    assert(/太大/.test(tooBig), '超过 300KB 的印章图片会被拒绝');
+
+    await api('/api/settings', 'PUT', { seal_image: before.image || '', seal_size_mm: before.size_mm || 40 });
+    const restored = await api('/api/settings/seal');
+    assert(restored.image === (before.image || ''), '测试结束后还原印章设置');
+  }
+
   /* ---------- 8. 还原测试改动的角色权限 ---------- */
   if (!salesHadSign) {
     const rolesNow = await api('/api/roles');
