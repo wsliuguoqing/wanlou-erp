@@ -88,19 +88,31 @@ h1.pg{font-size:18px;font-weight:600;margin-bottom:3px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
 .pad{padding:16px 18px}
 .bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+/* 筛选栏里的控件按设定宽度显示，宽度不够时整行换行，不要被压扁 */
+.bar>*:not(.spacer){flex:0 0 auto}
 .inp{border:1px solid var(--line);border-radius:var(--r);padding:7px 10px;background:#fff}
 .inp:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-s)}
 .field{display:flex;flex-direction:column;gap:5px;min-width:0}
 .field label{font-size:11.5px;color:var(--muted)}
-.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px;align-items:start}
+/* 勾选框不要被 input{width:100%} 撑变形 */
+input[type=checkbox],input[type=radio]{width:auto;flex:0 0 auto;height:auto;accent-color:var(--brand);vertical-align:-2px}
+.bar label{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+/* 字段下方的一行说明，太长就换行，不撑高整行 */
+.field .hint{line-height:1.45}
+/* 表单里的小分区标题，跨满整行 */
+.form-sep{grid-column:1/-1;font-size:11.5px;color:var(--muted);border-top:1px solid var(--line-2);
+  padding-top:11px;margin-top:2px;letter-spacing:.3px}
 .sec{font-size:12px;font-weight:600;margin:0 0 12px;display:flex;align-items:center;gap:10px}
 .sec:after{content:"";flex:1;height:1px;background:var(--line-2)}
 .tw{overflow:auto;border:1px solid var(--line);border-radius:var(--r);background:#fff}
 .pager{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:8px 4px}
 .pager .spacer{flex:1}
 .pager .inp.num{width:72px;text-align:center;padding:5px 6px}
-th{font-size:11.5px;font-weight:600;color:var(--muted);text-align:left;padding:10px 13px;background:#fbfcfb;border-bottom:1px solid var(--line);white-space:nowrap;position:sticky;top:0;z-index:2}
-td{padding:9px 13px;border-bottom:1px solid var(--line-2);white-space:nowrap}
+th{font-size:11.5px;font-weight:600;color:var(--muted);text-align:left;padding:9px 11px;background:#fbfcfb;border-bottom:1px solid var(--line);white-space:nowrap;position:sticky;top:0;z-index:2}
+td{padding:8px 11px;border-bottom:1px solid var(--line-2);white-space:nowrap}
+/* 名称一类的长文本列：超长就省略，鼠标悬停看全名，别把整张表撑宽 */
+.clip{display:inline-block;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 tbody tr:hover{background:#fcfdfc}
 tbody tr:last-child td{border-bottom:none}
 .tag{display:inline-block;padding:2px 8px;border-radius:3px;font-size:11.5px;white-space:nowrap}
@@ -156,6 +168,7 @@ tbody tr:last-child td{border-bottom:none}
 /* 行内表格（明细） */
 .items{width:100%;border-collapse:collapse}
 .items th{background:#f7f9f8;font-size:11px;padding:8px}
+.items .c{text-align:center}
 .items td{padding:5px 6px;border-bottom:1px solid var(--line-2)}
 .items input,.items select{border:1px solid transparent;background:transparent;border-radius:4px;padding:5px 6px;text-align:right}
 .items input.text,.items select.text{text-align:left}

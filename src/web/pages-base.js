@@ -125,7 +125,9 @@ function editCustomer(id) {
           ${['A', 'B', 'C'].map(l => `<option ${c.level === l ? 'selected' : ''}>${l}</option>`).join('')}
         </select></div>
       ${!isSales ? `<div class="field"><label>负责销售</label><input class="inp" id="c-sales" value="${c.salesperson_id || ''}" placeholder="用户ID，可留空"></div>` : ''}
-      <div class="field" style="grid-column:1/-1"><label>备注</label><input class="inp" id="c-remark" value="${esc(c.remark || '')}"></div>
+      <div class="field" style="grid-column:1/-1"><label>备注</label>
+        <textarea class="inp" id="c-remark" rows="2" placeholder="客户偏好、账期约定等"
+          >${esc(c.remark || '')}</textarea></div>
     </div>`,
     footer: `<button class="btn" onclick="closeDialog()">取消</button>
       ${id ? `<button class="btn" onclick="closeDialog();openCustomerFollows(${id})">跟进记录</button>` : ''}
@@ -288,7 +290,9 @@ function editSupplier(id) {
       <div class="field"><label>电话</label><input class="inp" id="s-phone" value="${esc(s.phone || '')}"
         placeholder="手机或固话，可带横线" oninput="onlyPhone(this)"></div>
       <div class="field"><label>地址</label><input class="inp" id="s-addr" value="${esc(s.address || '')}"></div>
-      <div class="field" style="grid-column:1/-1"><label>备注</label><input class="inp" id="s-remark" value="${esc(s.remark || '')}"></div>
+      <div class="field" style="grid-column:1/-1"><label>备注</label>
+        <textarea class="inp" id="s-remark" rows="2" placeholder="结算方式、开票要求等"
+          >${esc(s.remark || '')}</textarea></div>
     </div>`,
     footer: `<button class="btn" onclick="closeDialog()">取消</button>
       <button class="btn primary" onclick="saveSupplier(${id || 0})">保存</button>`
@@ -324,11 +328,11 @@ page('materials', () => {
   const f = filterState('materials');
   const meta = BaseState.matPage;
   const rows = (BaseState.materials || []).map(m => `<tr>
-    <td>${esc(m.name)}</td>
-    <td>${esc(m.model_edited ? m.model || '' : m.spec || '')}</td>
-    <td>${esc(m.model_edited ? m.spec || '' : '')}</td>
+    <td title="${esc(m.name)}"><span class="clip">${esc(m.name)}</span></td>
+    <td title="${esc(m.model_edited ? m.model || '' : m.spec || '')}"><span class="clip">${esc(m.model_edited ? m.model || '' : m.spec || '')}</span></td>
+    <td title="${esc(m.model_edited ? m.spec || '' : '')}"><span class="clip">${esc(m.model_edited ? m.spec || '' : '')}</span></td>
     <td>${esc(m.brand || '')}</td>
-    <td>${esc(m.unit)}${m.type === 'master' && m.sub_unit ? `<small class="hint" style="display:block">${m.sub_unit === 'mm' ? `母卷宽度 ${qty(m.base_width)} mm` : `1 ${esc(m.unit)} = ${qty(m.base_width)} ${esc(m.sub_unit)}`}</small>` : ''}</td>
+    <td>${esc(m.unit)}${m.type === 'master' && m.sub_unit ? `<small class="hint" style="display:block">${m.sub_unit === 'mm' ? `母卷 ${qty(m.base_width)}mm` : `1 ${esc(m.unit)} = ${qty(m.base_width)} ${esc(m.sub_unit)}`}</small>` : ''}</td>
     <td class="mono">${esc(m.code)}</td>
     <td><span class="tag ${m.type === 'master' ? 'info' : m.type === 'sub' ? 'wait' : 'mute'}">${esc(m.typeName || '')}</span></td>
     <td class="r num">${esc(stockOf(m))}</td>
@@ -343,7 +347,7 @@ page('materials', () => {
     <h1 class="pg">物料管理</h1>
     <p class="pg-sub">共 ${meta ? meta.total : rows.length} 个物料。整进整出使用一个单位；整进零出按整单位和零单位换算库存。</p>
     <div class="bar">
-      <input class="inp" style="width:220px" placeholder="搜索名称、型号、规格、品牌、编号" id="mat-kw" value="${esc(f.keyword || '')}"
+      <input class="inp" style="width:250px" placeholder="搜索名称、型号、规格、品牌、编号" id="mat-kw" value="${esc(f.keyword || '')}"
         onkeydown="if(event.key==='Enter')loadMaterials(this.value)">
       <select class="inp" style="width:140px" id="mat-type" onchange="loadMaterials(undefined,this.value)">
         <option value="">全部类型</option>
@@ -522,7 +526,7 @@ function editMaterial(id) {
     },
     body: `
     ${isSub ? '<div class="banner" style="margin-bottom:12px">这是系统自动生成的子卷或料头，只能改名称和安全库存。</div>' : ''}
-    <div class="form-grid">
+    <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
       <div class="field"><label>物料名称 *</label>
         <input class="inp" id="m-name" value="${esc(m.name || '')}" placeholder="如 10kV冷缩中间接头"></div>
       <div class="field"><label>型号</label>
@@ -536,12 +540,13 @@ function editMaterial(id) {
           ${units.map(u => `<option value="${u}" ${lastUnit === u ? 'selected' : ''}>${u}</option>`).join('')}
         </select></div>
       <div class="field"><label>物料形态 *</label>
-        <select class="inp" id="m-type" onchange="toggleMasterFields()" ${isSub ? 'disabled' : ''}>
+        <select class="inp" id="m-type" onchange="toggleMasterFields()" ${isSub ? 'disabled' : ''}
+          title="整进整出：按同一单位进出。整进零出：整箱拆零、整卷按米卖；母卷胶带选 mm 后按分切宽度和卷数出库">
           <option value="normal" ${!isSub && m.type !== 'master' ? 'selected' : ''}>整进整出（单一单位）</option>
           <option value="master" ${m.type === 'master' ? 'selected' : ''}>整进零出（支持换算拆零）</option>
           ${isSub ? `<option value="${m.type}" selected>${m.type === 'sub' ? '已拆分' : '余料'}</option>` : ''}
         </select>
-        <span class="hint">电缆附件等按同一单位进出的选「整进整出」；整箱拆零、整卷按米卖的选「整进零出」。母卷胶带选择 mm 后继续按分切宽度和卷数出库。</span></div>
+        <span class="hint">整箱拆零、整卷按米卖选「整进零出」</span></div>
       <div class="field"><label>条码</label>
         <input class="inp" id="m-barcode" value="${esc(m.barcode || '')}" placeholder="扫码枪可直接扫入"></div>
       <div class="field"><label>安全库存</label>
@@ -549,14 +554,15 @@ function editMaterial(id) {
           oninput="onlyPositive(this,0)" onblur="normalizeNum(this)"></div>
       <div class="field"><label>默认售价</label>
         <input class="inp num" id="m-saleprice" type="number" min="0" step="0.01" value="${Number(m.sale_price) > 0 ? m.sale_price : ''}"
-          oninput="onlyPositive(this,2)" placeholder="如 88.00">
-        <span class="hint">报价单/出库单选该物料时作为提示显示在单价下方，不自动填入；不填则取上次报价或成交价</span></div>
+          oninput="onlyPositive(this,2)" placeholder="如 88.00"
+          title="报价单/出库单选该物料时，作为「上次单价」提示显示在输入框下方，不自动填入；留空则取上次报价或成交价">
+        <span class="hint">选物料时作提示显示，不自动填入</span></div>
       <div class="field" id="m-subunit-f" style="display:none">
         <label>零单位 *</label>
         <select class="inp" id="m-subunit" onchange="updateConvHint()">
           ${SUB_UNITS.map(u => `<option value="${u}" ${m.sub_unit === u ? 'selected' : ''}>${u}</option>`).join('')}
         </select>
-        <span class="hint">拆零或分切后使用的单位：电工胶带按卷，线缆按米，母卷分切按 mm</span></div>
+        <span class="hint">拆零后的单位：卷 / 米 / mm</span></div>
       <div class="field" id="m-conv-f" style="display:none">
         <label id="m-conv-label">换算比例 *</label>
         <input class="inp num" id="m-conv" type="number" min="0" step="1" value="${m.base_width ?? ''}"

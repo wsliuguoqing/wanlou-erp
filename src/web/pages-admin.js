@@ -249,7 +249,7 @@ page('settings', () => {
     <p class="pg-sub">公司信息会打印在单据上；单号前缀修改后只影响新单据</p>
     <div class="card pad" style="margin-bottom:16px">
       <div class="sec">公司信息</div>
-      <div class="form-grid">
+      <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">
         <div class="field"><label>公司名称</label><input class="inp" id="st-company" value="${esc(s.company_name || '')}"></div>
         <div class="field"><label>联系电话</label><input class="inp" id="st-phone" value="${esc(s.company_phone || '')}"></div>
         <div class="field"><label>税号</label><input class="inp" id="st-tax" value="${esc(s.tax_no || '')}"></div>
@@ -258,7 +258,7 @@ page('settings', () => {
     </div>
     <div class="card pad" style="margin-bottom:16px">
       <div class="sec">单据编号前缀</div>
-      <div class="form-grid">
+      <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
         <div class="field"><label>入库单</label><input class="inp" id="st-p-in" value="${esc(s.sn_prefix_IN || 'RK')}"></div>
         <div class="field"><label>出库单</label><input class="inp" id="st-p-out" value="${esc(s.sn_prefix_OUT || 'CK')}"></div>
         <div class="field"><label>销售退货</label><input class="inp" id="st-p-sret" value="${esc(s.sn_prefix_SRET || 'TH')}"></div>
@@ -274,12 +274,12 @@ page('settings', () => {
       <div class="form-grid">
         <div class="field"><label>料头阈值（mm）</label><input class="inp num" id="st-waste" type="number" value="${esc(s.min_waste || '10')}"></div>
         <div class="field"><label>报价单有效期（天）</label><input class="inp num" id="st-quote-days" type="number" min="1" value="${esc(s.quote_valid_days || '30')}"></div>
-        <div class="field"><label>是否启用审批流程</label>
+        <div class="field" style="grid-column:span 2"><label>是否启用审批流程</label>
           <select class="inp" id="st-approval">
             <option value="1" ${s.need_approval === '1' ? 'selected' : ''}>启用（单据需审核后才动库存）</option>
             <option value="0" ${s.need_approval !== '1' ? 'selected' : ''}>关闭（提交即生效）</option>
           </select></div>
-        <div class="field"><label>登录图形验证码</label>
+        <div class="field" style="grid-column:span 2"><label>登录图形验证码</label>
           <select class="inp" id="st-captcha">
             <option value="1" ${s.login_captcha !== '0' ? 'selected' : ''}>开启（推荐，防恶意试密码）</option>
             <option value="0" ${s.login_captcha === '0' ? 'selected' : ''}>关闭</option>

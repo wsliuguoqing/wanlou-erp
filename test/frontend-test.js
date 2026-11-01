@@ -311,6 +311,34 @@ console.log('\n--- 模板标签配对 ---\n');
   else pass(`${FILES.length} 个页面文件 div 标签配对正确`);
 }
 
+/* 输入框与表单版式：这些规则一旦被改回去，筛选栏和弹窗就会重新被压扁、错位 */
+console.log('\n--- 输入框版式 ---\n');
+{
+  const css = fs.readFileSync(path.join(WEB, 'styles.css'), 'utf8');
+  const has = (re, msg) => { if (re.test(css)) pass(msg); else fail(msg.replace('正确', '缺失')); };
+
+  has(/input\[type=checkbox\][^{]*\{[^}]*width:auto/,
+    '勾选框不会被 input{width:100%} 撑变形，正确');
+  has(/\.bar>\*:not\(\.spacer\)\{flex:0 0 auto\}/,
+    '筛选栏控件保持设定宽度、超出时换行，正确');
+  has(/\.form-grid\{[^}]*auto-fill[^}]*minmax\(180px/,
+    '表单栅格各行字段等宽，正确');
+  has(/\.clip\{[^}]*text-overflow:ellipsis/,
+    '长文本列用省略号收口，正确');
+
+  // 备注类字段用多行文本框，单行 input 拉满整行很难看
+  const noteFiles = { 'pages-docs.js': 'Draft.data.remark', 'pages-quote.js': 'QuoteState.draft.remark', 'pages-base.js': 'c-remark' };
+  const bad = [];
+  for (const [f, key] of Object.entries(noteFiles)) {
+    const src = fs.readFileSync(path.join(WEB, f), 'utf8');
+    const at = src.indexOf(key);
+    const around = at < 0 ? '' : src.slice(Math.max(0, at - 400), at);
+    if (!/textarea/.test(around)) bad.push(f);
+  }
+  if (bad.length) fail(`以下文件的备注字段还是单行输入框：${bad.join('、')}`);
+  else pass('单据/报价单/客户备注都是多行文本框，正确');
+}
+
 console.log('\n========== 检查结束 ==========');
 console.log(failed ? `发现 ${failed} 个问题` : '全部通过');
 console.log('');

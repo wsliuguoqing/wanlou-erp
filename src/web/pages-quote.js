@@ -149,7 +149,7 @@ function renderQuoteForm() {
     <td style="width:104px"><div style="display:flex;align-items:center;gap:4px">
       <input class="num" type="number" min="0" step="0.001" value="${it.qty ?? ''}"
         oninput="onlyPositive(this,3);setQuoteItem(${i},'qty',this.value)" onblur="normalizeNum(this)"></div></td>
-    <td style="width:64px" class="hint">${esc(it.unit || '')}</td>
+    <td style="width:64px" class="hint c">${esc(it.unit || '')}</td>
     <td style="width:130px">
       <input class="num" type="number" min="0" step="0.01" value="${it.price ?? ''}"
         oninput="onlyPositive(this,2);setQuoteItem(${i},'price',this.value)" onblur="normalizeNum(this)">
@@ -185,7 +185,7 @@ function renderQuoteForm() {
     </div>
     <div class="sec">报价明细</div>
     <table class="items">
-      <thead><tr><th>物料</th><th class="r">数量</th><th>单位</th><th class="r">单价</th><th class="r">金额</th><th>备注</th><th></th></tr></thead>
+      <thead><tr><th>物料</th><th class="r">数量</th><th class="c">单位</th><th class="r">单价</th><th class="r">金额</th><th>备注</th><th></th></tr></thead>
       <tbody>
         ${itemRows || `<tr><td colspan="7" class="empty" style="padding:24px">还没有明细，点下面的按钮添加物料</td></tr>`}
         <tr><td colspan="7" style="padding:8px 6px">
@@ -202,8 +202,8 @@ function renderQuoteForm() {
       <div style="text-align:right"><div class="hint">应收合计</div><b class="num" id="q-total" style="font-size:17px">${money(total)}</b></div>
     </div>
     <div class="field" style="margin-top:14px"><label>备注 / 报价说明</label>
-      <input class="inp" value="${esc(d.remark || '')}" placeholder="如：含税含运费，有效期 30 天"
-        oninput="QuoteState.draft.remark=this.value"></div>`;
+      <textarea class="inp" rows="2" placeholder="如：含税含运费，有效期 30 天"
+        oninput="QuoteState.draft.remark=this.value">${esc(d.remark || '')}</textarea></div>`;
 
   openDialog({
     title: (QuoteState.editing ? '编辑报价单' : '新建报价单'),

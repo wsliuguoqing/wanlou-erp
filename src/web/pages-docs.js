@@ -33,9 +33,9 @@ function makeDocListPage(key) {
         : r.status === 'rejected' ? 'background:#fdf0ec'
         : r.status === 'draft' ? 'background:#f7f8f7' : '';
       return `<tr style="${rowBg}">
-        <td><a onclick="openDocDetail('${key}',${r.id})">${esc(r.sn)}</a></td>
+        <td title="${esc(r.sn)}"><a onclick="openDocDetail('${key}',${r.id})"><span class="clip" style="max-width:165px">${esc(r.sn)}</span></a></td>
         <td class="num">${esc(r.doc_date)}</td>
-        <td>${esc(partner)}</td>
+        <td title="${esc(partner)}"><span class="clip" style="max-width:150px">${esc(partner)}</span></td>
         <td>${esc(key === 'out' ? (r.salesperson_name || r.creator_name || '') : (r.creator_name || ''))}</td>
         ${key === 'out' ? `<td>${r.source ? `<span class="tag info">${esc(r.source)}</span>` : '<span class="hint">—</span>'}</td>` : ''}
         <td class="mono">${esc(r.contract_sn || '—')}</td>
@@ -445,15 +445,13 @@ function renderDocForm(key) {
           <option value="1" ${d.invoice_status === 1 ? 'selected' : ''}>已开票</option>
           <option value="2" ${d.invoice_status === 2 ? 'selected' : ''}>随货开票</option>
         </select></div>` : ''}
-    </div>
-
-    ${isOut ? `<div class="form-grid" id="ship-area" style="margin-bottom:18px">
+      ${isOut ? `<div class="form-sep">收货信息</div>
       <div class="field"><label>承运人</label><input class="inp" value="${esc(d.carrier)}" placeholder="如 京东快递 / 客户自提" oninput="Draft.data.carrier=this.value"></div>
       <div class="field"><label>收货人</label><input class="inp" value="${esc(d.receiver)}" oninput="Draft.data.receiver=this.value"></div>
       <div class="field"><label>收货电话</label><input class="inp" value="${esc(d.receiver_phone)}"
         placeholder="手机或固话" oninput="onlyPhone(this);Draft.data.receiver_phone=this.value"></div>
-      <div class="field"><label>收货地址</label><input class="inp" value="${esc(d.receiver_addr)}" oninput="Draft.data.receiver_addr=this.value"></div>
-    </div>` : ''}
+      <div class="field"><label>收货地址</label><input class="inp" value="${esc(d.receiver_addr)}" oninput="Draft.data.receiver_addr=this.value"></div>` : ''}
+    </div>
 
     <div class="sec">明细</div>
     <table class="items">
@@ -485,7 +483,8 @@ function renderDocForm(key) {
     </div>
 
     <div class="field" style="margin-top:16px"><label>备注</label>
-      <input class="inp" value="${esc(d.remark)}" oninput="Draft.data.remark=this.value"></div>
+      <textarea class="inp" rows="2" placeholder="如 送货要求、随货单据、特殊约定"
+        oninput="Draft.data.remark=this.value">${esc(d.remark)}</textarea></div>
   `;
 
   openDialog({
