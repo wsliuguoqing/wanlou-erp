@@ -119,6 +119,41 @@ function defaultSalePrice(materialId) {
   return { price: 0, source: '暂无参考价，请手工填写' };
 }
 
+/**
+ * 上次单价提示：只给员工参考，不往输入框里填值，必须本人手填。
+ * kind = 'quote' 报价单 → 先看这个物料上次报了多少
+ * kind = 'out'   出库单 → 先看这个物料上次实际成交多少
+ * 都没有时退回物料默认售价、成本×1.4，并如实标注来源，避免员工误当历史价。
+ */
+function lastPriceHint(materialId, kind = 'quote') {
+  const snap = materialSnapshot(materialId);
+  if (!snap) return { price: 0, source: '' };
+
+  const lastQuotePrice = () => {
+    const r = db.prepare(`SELECT i.price FROM quote_items i JOIN quotes q ON q.id=i.quote_id
+                          WHERE i.material_id=? AND q.status!='void' AND i.price>0
+                          ORDER BY i.id DESC LIMIT 1`).get(materialId);
+    return r && Number(r.price) > 0 ? round2(r.price) : 0;
+  };
+  const lastOutPrice = () => {
+    const r = db.prepare(`SELECT i.price FROM doc_items i JOIN docs d ON d.id=i.doc_id
+                          WHERE i.material_id=? AND d.type='OUT' AND d.status='approved' AND i.price>0
+                          ORDER BY i.id DESC LIMIT 1`).get(materialId);
+    return r && Number(r.price) > 0 ? round2(r.price) : 0;
+  };
+
+  const order = kind === 'out'
+    ? [['上次成交价', lastOutPrice], ['上次报价', lastQuotePrice]]
+    : [['上次报价', lastQuotePrice], ['上次成交价', lastOutPrice]];
+  for (const [source, fn] of order) {
+    const p = fn();
+    if (p > 0) return { price: p, source };
+  }
+  if (snap.sale_price > 0) return { price: round2(snap.sale_price), source: '物料默认售价' };
+  if (snap.cost > 0) return { price: round2(snap.cost * 1.4), source: '无历史价，成本×1.4 参考' };
+  return { price: 0, source: '' };
+}
+
 /** 下发文件（xlsx / docx 通用） */
 function sendFile(ctx, buffer, filename, mime) {
   const encoded = encodeURIComponent(filename);
@@ -154,6 +189,6 @@ function scopeSqlForSales(ctx, alias = 'q') {
 }
 
 module.exports = {
-  setting, round2, round3, bizSn, materialSnapshot, defaultSalePrice, amountInWords,
+  setting, round2, round3, bizSn, materialSnapshot, defaultSalePrice, lastPriceHint, amountInWords,
   sendFile, XLSX_MIME, DOCX_MIME, customerOf, userName, userPhone, scopeSqlForSales
 };

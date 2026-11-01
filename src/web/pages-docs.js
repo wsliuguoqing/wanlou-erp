@@ -396,6 +396,7 @@ function renderDocForm(key) {
           oninput="onlyPositive(this,${qtyDec});setItem(${i},'qty',this.value,'${key}')" onblur="normalizeNum(this)"><span class="hint">${esc(m.unit || '')}</span></div></td>`}
       <td style="width:138px"><input class="num ${it._priceWarn ? 'warn' : ''}" type="number" min="0" step="0.01" value="${it.price ?? ''}" title="${esc(priceLabel)}"
         oninput="onlyPositive(this,2);setItem(${i},'price',this.value,'${key}')" onblur="normalizeNum(this)">
+        ${key === 'out' ? `<div class="hint cell-price-hint">${priceHintHtml(it)}</div>` : ''}
         ${isPackSplit ? `<div class="hint cell-price-unit">${esc(priceLabel)}</div>` : ''}
         ${key === 'in' && can('price.view') ? `<div class="hint cell-best" data-mid="${m.id || ''}"></div>` : ''}</td>
       <td class="r num cell-amount" style="width:110px">${money(amount)}</td>
@@ -752,7 +753,7 @@ function updateTotals(key) {
 
 function addItem(key) {
   const newIndex = Draft.data.items.length;
-  Draft.data.items.push({ material_id: '', qty: 1, price: 0, cut_width: 0, remark: '' });
+  Draft.data.items.push({ material_id: '', qty: 1, price: '', cut_width: 0, remark: '', price_hint: null });
   renderDocForm(key);
   // 直接弹出物料选择器
   setTimeout(() => pickMaterial(newIndex, key), 50);
@@ -816,15 +817,18 @@ function filterMaterialPicker(key, index) {
   document.getElementById('pk-body').innerHTML = materialRows(Draft.materials, kw, key, index);
 }
 
-function applyMaterial(index, materialId, key) {
+async function applyMaterial(index, materialId, key) {
   const m = Draft.materials.find(x => x.id === materialId);
   const it = Draft.data.items[index];
+  if (!m || !it) return;
   const changedMaterial = Number(it.material_id) !== Number(materialId);
   if (changedMaterial) {
     delete it.qty_whole;
     delete it.qty_sub;
     delete it.price_basis;
     it.qty = 1;
+    it.price = '';            // 换物料后单价清空，必须本人手填
+    it.price_hint = null;
   }
   it.material_id = materialId;
   if (isSplitPack(m) && it.qty_whole === undefined && it.qty_sub === undefined) {
@@ -833,12 +837,23 @@ function applyMaterial(index, materialId, key) {
     it.qty_sub = '';
     it.qty = 0;
   }
-  const cost = Number(m.cost) || 0;
-  it.price = it.price || (key === 'in' ? 0
-    : m.type === 'master' ? Math.round(cost * 1.25 * 100) / 100
-      : Math.round(cost * 1.4 * 100) / 100);
   closeDialog();
+  // 出库单给一条「上次成交价」提示，只显示在输入框下方，不往框里填值
+  if (key === 'out' && changedMaterial) {
+    try {
+      const h = await api(`/docs/price-hint?type=OUT&material_id=${materialId}`);
+      if (Number(h.price) > 0) it.price_hint = { price: Number(h.price), source: h.source || '' };
+    } catch (e) { /* 提示拿不到不影响开单 */ }
+  }
   renderDocForm(key);
+}
+
+/** 单价输入框下方的灰色小字：只提示，不填值 */
+function priceHintHtml(it) {
+  const h = it.price_hint;
+  if (!h) return '';
+  if (!(Number(h.price) > 0)) return '该物料没有历史单价，请手动填写';
+  return `${esc(h.source)} ¥${money(h.price)}，请手动填写`;
 }
 
 async function saveDoc(key, submit) {
@@ -892,7 +907,11 @@ async function saveDoc(key, submit) {
     if (m.type === 'master' && m.sub_unit === 'mm' && !Number.isInteger(q)) {
       return toast(`「${m.name}」整支数或分切卷数必须是整数`, 'err');
     }
-    if (!(Number(it.price) > 0)) return toast(`第 ${no} 行「${m.name || ''}」单价必须填写`, 'err');
+    if (!(Number(it.price) > 0)) {
+      const hint = it.price_hint && Number(it.price_hint.price) > 0
+        ? `（提示：${it.price_hint.source} ¥${money(it.price_hint.price)}）` : '';
+      return toast(`第 ${no} 行「${m.name || ''}」单价必须手工填写${hint}`, 'err');
+    }
 
     // 出库和采购退货要扣库存，提交前先核对（同一物料只报一次，用本单合计量）
     if ((key === 'out' || key === 'pret') && !checkedMaterials.has(Number(it.material_id))) {

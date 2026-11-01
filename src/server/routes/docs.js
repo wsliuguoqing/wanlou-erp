@@ -6,7 +6,7 @@
 const { route, bad, notFound, forbidden, logAction, pageParams, pageMeta, clampPage } = require('../http-framework');
 const { db, now, today } = require('../db');
 const { nextCode } = require('./base');
-const { userName, userPhone, amountInWords } = require('../biz-common');
+const { userName, userPhone, amountInWords, materialSnapshot, lastPriceHint } = require('../biz-common');
 
 /* 退货单引用的原单（出库单/入库单）。老库升级时补字段 */
 try { db.exec('ALTER TABLE docs ADD COLUMN origin_doc_id INTEGER'); } catch { /* 已存在 */ }
@@ -1170,6 +1170,19 @@ route('POST', '/api/docs/:id/payment', async (ctx) => {
   logAction(ctx, isReceive ? 'receive' : 'pay', doc.type.toLowerCase(),
     `${doc.sn} 登记${isReceive ? '收款' : '付款'} ${amount}`);
   return { paid_amount: round2(paid), pay_status: status };
+});
+
+/* ---------- 上次单价提示（只给员工参考，不自动填入输入框） ---------- */
+route('GET', '/api/docs/price-hint', async (ctx) => {
+  const type = String(ctx.query.type || 'OUT').toUpperCase();
+  const meta = DOC_META[type];
+  if (!meta) bad('单据类型不正确');
+  ctx.need(meta.view);
+  const materialId = Number(ctx.query.material_id);
+  if (!materialId) bad('缺少物料');
+  const snap = materialSnapshot(materialId);
+  if (!snap) notFound('物料不存在');
+  return { ...lastPriceHint(materialId, 'out'), unit: snap.unit, name: snap.name };
 });
 
 /* ---------- 按单号查原单，供退货引用 ---------- */

@@ -139,6 +139,11 @@ async function loginAs(username, password) {
   assert(quoteDetail.items.length === 2 && quoteDetail.items[0].name.includes('冷缩终端') && quoteDetail.sn.startsWith('BJ'),
     '报价单保存物料快照并自动编号');
 
+  // 单价提示：报价单优先看上次报价，只提示不填值
+  const qHint = await api('/api/quotes/price-hint?material_id=' + matA.id);
+  assert(Number(qHint.price) === 88 && qHint.source === '上次报价',
+    '报价单选物料时提示该物料上次报价，需业务员手工填写');
+
   const quoteList = await api('/api/quotes?keyword=' + quoteDetail.sn);
   assert(quoteList.list.length === 1 && quoteList.stats.todayCount >= 0, '报价单列表可按单号搜索');
   assert(quoteList.list[0].customer_name === '报价客户' + ts, '报价单列表显示客户名称');
@@ -244,6 +249,11 @@ async function loginAs(username, password) {
   assert(outFiltered.list.some(d => d.id === outbound.id), '出库单列表可按客户来源筛选');
   const outDetail = await api('/api/docs/out/' + outbound.id);
   assert(outDetail.source === '抖音', '出库单详情显示客户来源');
+
+  // 单价只提示上次成交价，不自动填值（前端把提示渲染在输入框下方）
+  const outHint = await api('/api/docs/price-hint?type=OUT&material_id=' + matA.id);
+  assert(Number(outHint.price) === 88 && outHint.source === '上次成交价',
+    '出库单选物料时提示上次成交价，供业务员手工填价');
 
   const plan = await api('/api/replenish?days=30');
   const planRow = plan.list.find(r => r.material_id === matA.id);

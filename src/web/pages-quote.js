@@ -35,7 +35,7 @@ page('quotes', () => {
   const stats = d.stats || {};
   return `
     <h1 class="pg">报价单</h1>
-    <p class="pg-sub">销售可直接给客户报价：选物料自动带出默认售价，可预览、打印、导出，也可用模板批量导入${App.user.role === 'sales' ? '（只显示你开的报价单）' : ''}</p>
+    <p class="pg-sub">销售可直接给客户报价：选物料后单价下方会提示该物料上次报价，单价由业务员手工填写，可预览、打印、导出，也可用模板批量导入${App.user.role === 'sales' ? '（只显示你开的报价单）' : ''}</p>
     <div class="stats">
       <div class="stat"><div class="stat-label">今日报价单</div><div class="stat-val">${stats.todayCount || 0}<span class="stat-unit">张</span></div>
         <div class="stat-sub">金额 ${money(stats.todayAmount || 0)}</div></div>
@@ -125,7 +125,7 @@ async function openQuoteForm(id) {
       phone: q.phone || '', address: q.address || '', status: q.status,
       items: q.items.map(it => ({
         material_id: it.material_id, name: it.name, model: it.model, spec: it.spec,
-        unit: it.unit, qty: it.qty, price: it.price, remark: it.remark || '', price_source: ''
+        unit: it.unit, qty: it.qty, price: it.price, remark: it.remark || '', price_hint: null
       }))
     } : {
       customer_id: '', quote_date: todayStr(), valid_days: Number(App.settings?.quote_valid_days || 30),
@@ -153,7 +153,7 @@ function renderQuoteForm() {
     <td style="width:130px">
       <input class="num" type="number" min="0" step="0.01" value="${it.price ?? ''}"
         oninput="onlyPositive(this,2);setQuoteItem(${i},'price',this.value)" onblur="normalizeNum(this)">
-      ${it.price_source ? `<div class="hint cell-price-src">${esc(it.price_source)}</div>` : ''}
+      <div class="hint cell-price-hint">${quotePriceHint(it)}</div>
     </td>
     <td class="r num cell-q-amount" style="width:100px">${money((Number(it.qty) || 0) * (Number(it.price) || 0))}</td>
     <td style="width:150px"><input class="text" value="${esc(it.remark || '')}" placeholder="备注"
@@ -190,7 +190,7 @@ function renderQuoteForm() {
         ${itemRows || `<tr><td colspan="7" class="empty" style="padding:24px">还没有明细，点下面的按钮添加物料</td></tr>`}
         <tr><td colspan="7" style="padding:8px 6px">
           <button class="btn sm" onclick="addQuoteItem()">＋ 添加物料</button>
-          <span class="hint" style="margin-left:10px">选物料后自动带出默认售价，可直接改价</span>
+          <span class="hint" style="margin-left:10px">选物料后单价下方会提示上次报价，单价需手工填写</span>
         </td></tr>
       </tbody>
     </table>
@@ -249,7 +249,7 @@ function refreshQuoteTotals() {
 }
 
 function addQuoteItem() {
-  QuoteState.draft.items.push({ material_id: '', name: '', unit: '', qty: 1, price: 0, remark: '', price_source: '' });
+  QuoteState.draft.items.push({ material_id: '', name: '', unit: '', qty: 1, price: '', remark: '', price_hint: null });
   renderQuoteForm();
   setTimeout(() => pickQuoteMaterial(QuoteState.draft.items.length - 1), 60);
 }
@@ -262,7 +262,7 @@ function removeQuoteItem(i) {
 /* ---------- 物料选择器 ---------- */
 function pickQuoteMaterial(index) {
   openDialog({
-    title: '搜索物料并带出默认售价',
+    title: '搜索物料',
     size: 'lg',
     body: `<input class="inp" id="pq-kw" placeholder="输入名称、编号、型号、品牌，或扫条码" style="margin-bottom:10px"
         oninput="filterQuoteMaterials(${index})">
@@ -300,20 +300,28 @@ async function applyQuoteMaterial(index, materialId) {
   const m = QuoteState.materials.find(x => x.id === Number(materialId));
   const it = QuoteState.draft.items[index];
   if (!m || !it) return;
+  const changed = Number(it.material_id) !== m.id;
   try {
-    const d = await api('/quotes/default-price?material_id=' + materialId);
+    const d = await api('/quotes/price-hint?material_id=' + materialId);
     it.material_id = m.id;
     it.name = m.name;
     it.model = m.model_edited ? (m.model || '') : (m.spec || '');
     it.spec = m.model_edited ? (m.spec || '') : '';
     it.unit = m.unit;
-    it.price = d.price || 0;
-    it.price_source = d.source || '';
+    if (changed) it.price = '';           // 换物料后单价清空，等业务员自己填
+    it.price_hint = Number(d.price) > 0 ? { price: Number(d.price), source: d.source || '' } : null;
     if (!(Number(it.qty) > 0)) it.qty = 1;
     closeDialog();
     renderQuoteForm();
-    if (d.price > 0) toast(`已带出${d.source}：${money(d.price)}`, 'ok');
   } catch (e) { toast(e.message, 'err'); }
+}
+
+/** 单价输入框下方的灰色小字：只提示，不填值 */
+function quotePriceHint(it) {
+  const h = it.price_hint;
+  if (!h) return '';
+  if (!(Number(h.price) > 0)) return '该物料没有历史单价，请手动填写';
+  return `${esc(h.source)} ¥${money(h.price)}，请手动填写`;
 }
 
 /* ---------- 保存 ---------- */
@@ -324,7 +332,11 @@ async function saveQuoteForm(send) {
   if (!items.length) return toast('至少添加一行物料', 'err');
   for (const it of items) {
     if (!(Number(it.qty) > 0)) return toast(`「${it.name}」数量必须大于 0`, 'err');
-    if (!(Number(it.price) > 0)) return toast(`「${it.name}」单价必须大于 0`, 'err');
+    if (!(Number(it.price) > 0)) {
+      const h = it.price_hint && Number(it.price_hint.price) > 0
+        ? `（提示：${it.price_hint.source} ¥${money(it.price_hint.price)}）` : '';
+      return toast(`「${it.name}」单价必须手工填写${h}`, 'err');
+    }
   }
   const body = {
     customer_id: d.customer_id, quote_date: d.quote_date, valid_days: d.valid_days,

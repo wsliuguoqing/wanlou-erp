@@ -257,7 +257,12 @@ console.log('\n--- 弹窗结构 ---\n');
       QuoteState.editing = null;
       QuoteState.draft = { customer_id: 1, quote_date: '2026-01-01', valid_days: 30, discount: 0,
         remark: '', contact: '', phone: '', address: '', status: 'draft',
-        items: [{ material_id: 1, name: '胶带', model: '', spec: '', unit: '卷', qty: 1, price: 1, remark: '' }] };
+        items: [
+          { material_id: 1, name: '胶带', model: '', spec: '', unit: '卷', qty: 1, price: '', remark: '',
+            price_hint: { price: 88, source: '上次报价' } },
+          { material_id: 2, name: '接头', model: '', spec: '', unit: '个', qty: 1, price: '', remark: '',
+            price_hint: null }
+        ] };
       renderQuoteForm();
     `, sb, { filename: 'renderQuoteForm' });
 
@@ -275,6 +280,17 @@ console.log('\n--- 弹窗结构 ---\n');
       const saveAt = html.indexOf('存为草稿');
       if (footAt > bodyAt && saveAt > footAt) pass('取消/存为草稿/保存并发出 位于弹窗下方');
       else fail(`底部按钮位置异常：dlg-body=${bodyAt} dlg-foot=${footAt} 按钮=${saveAt}`);
+
+      // 单价提示：灰字在输入框下方，输入框本身不预填
+      if (!html.includes('cell-price-hint')) {
+        fail('报价单单价下方没有提示容器');
+      } else if (!html.includes('上次报价 ¥88.00，请手动填写')) {
+        fail('单价下方没有显示「上次报价 ¥88.00，请手动填写」');
+      } else if (!html.includes('value=""')) {
+        fail('单价输入框被自动填值了，应留空等业务员手填');
+      } else {
+        pass('选物料后单价留空，下方灰字提示上次单价');
+      }
     }
   } catch (e) {
     fail('渲染报价单弹窗抛错：' + e.message);

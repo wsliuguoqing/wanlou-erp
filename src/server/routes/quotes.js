@@ -11,7 +11,7 @@ const { route, bad, notFound, forbidden, logAction, pageParams, pageMeta, clampP
 const { db, now, today } = require('../db');
 const { buildXlsx, readTable, S } = require('../xlsx');
 const {
-  setting, round2, bizSn, materialSnapshot, defaultSalePrice, amountInWords,
+  setting, round2, bizSn, materialSnapshot, defaultSalePrice, lastPriceHint, amountInWords,
   sendFile, XLSX_MIME, customerOf, userName, userPhone, scopeSqlForSales
 } = require('../biz-common');
 
@@ -204,6 +204,16 @@ route('GET', '/api/quotes/default-price', async (ctx) => {
   if (!snap) notFound('物料不存在');
   const d = defaultSalePrice(materialId);
   return { ...d, unit: snap.unit, name: snap.name, sale_price: snap.sale_price };
+});
+
+/* ==================== 上次单价提示（只提示，不自动填入） ==================== */
+route('GET', '/api/quotes/price-hint', async (ctx) => {
+  ctx.need('quote.view');
+  const materialId = Number(ctx.query.material_id);
+  if (!materialId) bad('缺少物料');
+  const snap = materialSnapshot(materialId);
+  if (!snap) notFound('物料不存在');
+  return { ...lastPriceHint(materialId, 'quote'), unit: snap.unit, name: snap.name };
 });
 
 /* ==================== 报价单模板（Excel） ==================== */
