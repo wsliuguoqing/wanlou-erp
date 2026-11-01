@@ -81,7 +81,7 @@ async function loginAs(username, password) {
     name: '冷缩终端' + ts, model: 'N-10/' + ts, spec: '10kV', brand: '3M', unit: '套', type: 'normal', sale_price: 88
   });
   const matB = await api('/api/materials', 'POST', {
-    name: '胶带母卷' + ts, model: 'M-1200', spec: '1200mm', brand: '3M', unit: '支', type: 'master',
+    name: '胶带母卷' + ts, model: 'M-1200', spec: '1200mm', brand: '3M', unit: '卷', type: 'master',
     sub_unit: 'mm', base_width: 1200
   });
   console.log('✓ 建仓库 / 供应商 / 客户 / 物料');

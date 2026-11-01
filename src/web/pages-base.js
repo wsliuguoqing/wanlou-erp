@@ -593,6 +593,12 @@ function toggleMasterFields() {
 
 /** 换算比例的提示跟着单位走：1 箱 = 多少 卷 */
 function updateConvHint() {
+  // 零单位选 mm 就是胶带母卷，整单位按「卷」算（早期数据里写成了支，这里顺手纠正）
+  const unitSel = document.getElementById('m-unit');
+  if (document.getElementById('m-subunit')?.value === 'mm' && unitSel && unitSel.value === '支'
+    && [...unitSel.options].some(o => o.value === '卷')) {
+    unitSel.value = '卷';
+  }
   const unit = document.getElementById('m-unit')?.value || '';
   const sub = document.getElementById('m-subunit')?.value || '';
   const label = document.getElementById('m-conv-label');
@@ -602,7 +608,7 @@ function updateConvHint() {
   if (input) input.step = sub === '米' ? '0.1' : '1';
   if (hint) {
     hint.textContent = sub === 'mm'
-      ? `整支宽度，如 1200`
+      ? `母卷展开宽度，如 1200（数量按卷计，分切按 mm 计）`
       : `如一箱 300 ${sub}，填 300；如一卷 50 ${sub}，填 50`;
   }
 }
@@ -713,10 +719,10 @@ async function saveWarehouse(id) {
 page('inventory', () => {
   const d = BaseState.inv || { list: [], stats: {}, warehouses: [] };
   const rows = d.list.map(r => {
-    // 显示：胶带母卷显示支数及余宽，整进零出显示整零库存和换算比例。
+    // 显示：胶带母卷显示卷数及余宽，整进零出显示整零库存和换算比例。
     let qtyCell, widthCell;
     if (r.type === 'master' && r.sub_unit === 'mm') {
-      qtyCell = `${r.roll_count} 支`;
+      qtyCell = `${r.roll_count} ${esc(r.unit || '卷')}`;
       widthCell = `<td class="r num" style="color:var(--muted)">${qty(r.available_width)} mm</td>`;
     } else if (r.type === 'master' && r.sub_unit) {
       qtyCell = `${qty(r.qty)} ${r.unit}` + (r.sub_qty > 0 ? ` + ${r.sub_qty} ${r.sub_unit}` : '');

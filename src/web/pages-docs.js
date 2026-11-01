@@ -388,7 +388,7 @@ function renderDocForm(key) {
       </td>
       ${showCutCol ? (needCut
         ? `<td style="width:100px"><div style="display:flex;align-items:center;gap:4px"><input class="num" type="number" min="0" step="1" placeholder="宽度" value="${it.cut_width || ''}"
-            oninput="onlyPositive(this,0);setItem(${i},'cut_width',this.value,'${key}')" onblur="normalizeNum(this)" title="分切宽度，留空或 0 表示整支出库"><span class="hint">mm</span></div></td>`
+            oninput="onlyPositive(this,0);setItem(${i},'cut_width',this.value,'${key}')" onblur="normalizeNum(this)" title="分切宽度，留空或 0 表示整${esc(m.unit || '卷')}出库"><span class="hint">mm</span></div></td>`
         : '<td style="width:92px" class="hint">—</td>') : ''}
       ${isPackSplit ? `<td style="min-width:210px"><div class="qty-split">
         <label class="qty-split-item" title="整${esc(m.unit)}数，按${esc(m.unit)}计"><input class="num" type="number" min="0" step="${wholeQtyStep}" value="${it.qty_whole ?? ''}" placeholder="整数量"
@@ -475,8 +475,8 @@ function renderDocForm(key) {
         <tr><td colspan="8" style="padding:8px 6px">
           <button class="btn sm" onclick="addItem('${key}')">＋ 添加物料</button>
           <span class="hint" style="margin-left:10px">
-            ${key === 'out' ? '母卷填分切宽度按卷卖，留空或填 0 表示整支出库' : ''}
-            ${key === 'pret' ? '退回供应商的母卷按整支计算' : ''}
+            ${key === 'out' ? '母卷填分切宽度，留空或填 0 表示整卷出库' : ''}
+            ${key === 'pret' ? '退回供应商的母卷按整卷计算' : ''}
           </span>
         </td></tr>
       </tbody>
@@ -534,7 +534,7 @@ function stockOf(m) {
   if (!m || !m.id) return '—';
   // 胶带母卷（按 mm 分切）
   if (m.type === 'master' && m.sub_unit === 'mm') {
-    return `${m.roll_count || 0} 支 / ${qty(m.open_width || 0)}mm`;
+    return `${m.roll_count || 0} ${m.unit || '卷'} / ${qty(m.open_width || 0)}mm`;
   }
   // 箱装母卷（按卷零售）
   if (m.type === 'master' && m.sub_unit && m.sub_unit !== 'mm') {
@@ -803,7 +803,7 @@ function materialRows(list, kw, key, index) {
   const filtered = list.filter(m => !k || [m.name, m.code, m.model, m.spec, m.brand, m.barcode].join(' ').toLowerCase().includes(k));
   if (!filtered.length) return `<tr><td colspan="7" class="empty">没有匹配的物料</td></tr>`;
   return filtered.map(m => {
-    // 三种口径分开：胶带母卷看支数/宽度，箱装小卷看箱+散卷，普通物料看数量
+    // 三种口径分开：胶带母卷看卷数/宽度，箱装小卷看箱+散卷，普通物料看数量
     const stock = stockOf(m);
     const modelAndSpec = materialModelSpec(m);
     const measureHint = materialMeasureHint(m);
@@ -914,7 +914,7 @@ async function saveDoc(key, submit) {
       return toast(`「${m.name}」为整进整出物料，数量必须是整数`, 'err');
     }
     if (m.type === 'master' && m.sub_unit === 'mm' && !Number.isInteger(q)) {
-      return toast(`「${m.name}」整支数或分切卷数必须是整数`, 'err');
+      return toast(`「${m.name}」整卷数或分切卷数必须是整数`, 'err');
     }
     if (!(Number(it.price) > 0)) {
       const hint = it.price_hint && Number(it.price_hint.price) > 0
@@ -928,7 +928,7 @@ async function saveDoc(key, submit) {
       const agg = docNeed.get(Number(it.material_id)) || { rows: 1, qty: q, cutWidth: 0, wholeQty: q };
       const rowNote = agg.rows > 1 ? `（本单 ${agg.rows} 行合计）` : '';
 
-      // 胶带母卷（按 mm 分切）：比宽度或整支数
+      // 胶带母卷（按 mm 分切）：比宽度或整卷数
       if (m.type === 'master' && m.sub_unit === 'mm') {
         const cw = Number(it.cut_width) || 0;
         if (cw > 0 && m.base_width && cw > m.base_width) {
@@ -936,10 +936,10 @@ async function saveDoc(key, submit) {
         }
         const wholeNeed = Math.round(agg.wholeQty);
         if (wholeNeed > (Number(m.roll_count) || 0)) {
-          return toast(`「${m.name}」只有 ${m.roll_count || 0} 支整卷，不够出 ${wholeNeed} 支${rowNote}`, 'err');
+          return toast(`「${m.name}」只有 ${m.roll_count || 0} ${m.unit || '卷'}，不够出 ${wholeNeed} ${m.unit || '卷'}${rowNote}`, 'err');
         }
         if (agg.cutWidth > 0) {
-          // 本单先出掉的整支不能再用来分切
+          // 本单先整卷出掉的部分不能再用来分切
           const availWidth = (Number(m.open_width) || 0) - wholeNeed * (Number(m.base_width) || 0);
           if (agg.cutWidth > availWidth + 1e-6) {
             return toast(`「${m.name}」可用宽度只有 ${qty(Math.max(0, availWidth))}mm，本单需要 ${qty(agg.cutWidth)}mm${rowNote}，库存不足`, 'err');
@@ -1097,11 +1097,15 @@ async function openDocDetail(key, id) {
     const d = await api(`${conf.api}/${id}`);
     // 入库单和采购退货单不显示成本与毛利
     const showCost = can('cost.view') && key !== 'in' && key !== 'pret';
+    // 只有单里真的有母卷（可拆零）行时才显示分切列；每行都渲染单元格，
+    // 否则整进整出的行会少一格，后面所有列都往左错位
+    const hasCutCol = key === 'out' && d.items.some(it => it.material_type === 'master');
     const items = d.items.map(it => `<tr>
       <td>${esc(it.material_name)}</td>
       <td class="mono">${esc(it.material_code)}</td>
       <td>${materialModelSpec(it)}</td>
-      ${key === 'out' && it.material_type === 'master' ? `<td class="num">${it.cut_width ? it.cut_width + 'mm' : '整支'}</td>` : ''}
+      ${hasCutCol ? `<td class="num">${it.material_type !== 'master' ? '<span class="hint">—</span>'
+        : it.cut_width ? it.cut_width + 'mm' : `整${esc(it.unit || '卷')}`}</td>` : ''}
       <td class="num">${formatItemQuantity(it, key)}</td>
       <td class="r num">${formatItemPrice(it, key)}</td>
       <td class="r num"><b>${money(it.amount)}</b></td>
@@ -1168,7 +1172,7 @@ async function openDocDetail(key, id) {
         <div class="sec">明细</div>
         <table class="items">
           <thead><tr><th>物料</th><th>编号</th><th>型号 / 规格</th>
-            ${key === 'out' ? '<th>分切</th>' : ''}
+            ${hasCutCol ? '<th>分切</th>' : ''}
             <th class="r">数量</th><th class="r">单价</th><th class="r">金额</th>
             ${showCost ? '<th class="r">成本单价</th><th class="r">成本金额</th>' : ''}
           </tr></thead>
@@ -1218,11 +1222,13 @@ async function openAudit(key, id, sn) {
   const conf = DOC_CONF[key];
   try {
     const doc = await api(`${conf.api}/${id}`);
+    // 出库类单据才需要看分切；入库/采购退货没有这个概念，别占一列空白
+    const hasCutCol = key === 'out' || key === 'sret';
     const rows = (doc.items || []).map((it, i) => `<tr>
       <td class="num" style="color:var(--faint)">${i + 1}</td>
       <td><b>${esc(it.material_name || '')}</b><br><small class="hint">${esc(it.material_code || '')}${materialModelSpec(it) ? ' · ' + materialModelSpec(it) : ''}</small>${materialMeasureHint(it) ? `<br><small class="hint">${esc(materialMeasureHint(it))}</small>` : ''}</td>
       <td class="r num">${formatItemQuantity(it, key)}</td>
-      ${it.cut_width ? `<td class="r num">${qty(it.cut_width)}mm</td>` : '<td class="hint">—</td>'}
+      ${hasCutCol ? (it.cut_width ? `<td class="r num">${qty(it.cut_width)}mm</td>` : '<td class="hint">—</td>') : ''}
       <td class="r num">${money(it.price)}</td>
       <td class="r num"><b>${money(it.amount)}</b></td>
     </tr>`);
@@ -1238,8 +1244,8 @@ async function openAudit(key, id, sn) {
           <div class="field"><label>金额</label><div><b>${money(doc.total_amount)}</b></div></div>
         </div>
         <table class="items">
-          <thead><tr><th style="width:34px"></th><th>物料</th><th class="r">数量</th><th class="r">分切</th><th class="r">单价</th><th class="r">金额</th></tr></thead>
-          <tbody>${rows.join('') || '<tr><td colspan="6" class="empty">没有明细</td></tr>'}</tbody>
+          <thead><tr><th style="width:34px"></th><th>物料</th><th class="r">数量</th>${hasCutCol ? '<th class="r">分切</th>' : ''}<th class="r">单价</th><th class="r">金额</th></tr></thead>
+          <tbody>${rows.join('') || `<tr><td colspan="${hasCutCol ? 6 : 5}" class="empty">没有明细</td></tr>`}</tbody>
         </table>
         ${doc.remark ? `<div class="hint" style="margin-top:10px">备注：${esc(doc.remark)}</div>` : ''}
         <div class="field" style="margin-top:16px">

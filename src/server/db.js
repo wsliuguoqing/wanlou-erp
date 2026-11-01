@@ -531,7 +531,7 @@ function migrate() {
 
   // 可分割/可零售物料：采购单位之下的最小单位名称（mm / 卷 / 米 …）
   // base_width 复用为「1 个采购单位 = 多少个最小单位」：
-  //   胶带母卷   unit=支, sub_unit=mm, base_width=1200
+  //   胶带母卷   unit=卷, sub_unit=mm, base_width=1200
   //   整箱电工胶带 unit=箱, sub_unit=卷, base_width=300
   //   接地线     unit=卷, sub_unit=米, base_width=50
   ensureColumn('materials', 'sub_unit', "TEXT DEFAULT ''");
@@ -596,6 +596,14 @@ function migrate() {
   // 公司地址：老库里是空的就补上默认地址，打印模板要用；已填过的不动
   db.prepare("UPDATE settings SET value=? WHERE key='company_address' AND (value IS NULL OR value='')")
     .run('河南省郑州市高新区金玺总部港');
+
+  /* ---------- 2026-11 修正：胶带母卷的计量单位 ---------- */
+  // 母卷按「卷」计（分切出去按 mm 算宽度），早期录入时写成了「支」。
+  // 只改一次，之后由用户在物料档案里自行维护。
+  if (!db.prepare("SELECT 1 FROM settings WHERE key='migr_roll_unit'").get()) {
+    db.prepare("UPDATE materials SET unit='卷' WHERE type='master' AND sub_unit='mm' AND unit='支'").run();
+    db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('migr_roll_unit','1')").run();
+  }
 }
 
 /** 把 ALL_PERMISSIONS 中缺失的角色权限行按默认值补上（幂等） */

@@ -263,6 +263,8 @@ route('POST', '/api/materials', async (ctx) => {
     if (!b.sub_unit) bad('整进零出物料必须填写零单位（如卷、米；胶带分切使用 mm）');
     if (!(Number(b.base_width) > 0)) bad(`整进零出物料必须填写 1 ${b.unit} = 多少 ${b.sub_unit}`);
   }
+  // 胶带母卷（零单位 mm）按「卷」计，分切出去才按 mm 算宽度；统一口径，避免录成「支」
+  if (type === 'master' && b.sub_unit === 'mm') b.unit = '卷';
   const code = b.code || nextCode('materials', 'M');
   if (db.prepare('SELECT id FROM materials WHERE code=?').get(code)) bad('物料编号已存在');
   const r = db.prepare(`INSERT INTO materials(code,name,model,model_edited,brand,spec,unit,sub_unit,type,barcode,base_width,min_waste,cut_fee,parent_id,safety_stock,cost,sale_price,batch_manage,created_by,status,created_at)
@@ -285,6 +287,8 @@ route('PUT', '/api/materials/:id', async (ctx) => {
   const m = db.prepare('SELECT * FROM materials WHERE id=?').get(id);
   if (!m) notFound('物料不存在');
   const b = ctx.body;
+  // 胶带母卷（零单位 mm）的整单位固定为「卷」，老数据里可能存成了支
+  if (m.type === 'master' && (b.sub_unit ?? m.sub_unit) === 'mm') b.unit = '卷';
   db.prepare(`UPDATE materials SET name=?,model=?,model_edited=1,brand=?,spec=?,unit=?,sub_unit=?,barcode=?,base_width=?,safety_stock=?,sale_price=?,batch_manage=? WHERE id=?`)
     .run(b.name ?? m.name, b.model ?? m.model ?? '', b.brand ?? m.brand, b.spec ?? m.spec, b.unit ?? m.unit,
       b.sub_unit ?? m.sub_unit, b.barcode ?? m.barcode,

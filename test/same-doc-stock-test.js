@@ -139,7 +139,7 @@ function assert(cond, msg) {
 
   /* ---------- 场景三：胶带母卷（整支 + 分切混在一张单） ---------- */
   const mTape = await api('/api/materials', 'POST', {
-    name: '同单胶带' + ts, model: 'TAPE-' + ts, unit: '支', type: 'master',
+    name: '同单胶带' + ts, model: 'TAPE-' + ts, unit: '卷', type: 'master',
     sub_unit: 'mm', base_width: 1000, min_waste: 10
   });
   const inTape = await api('/api/docs/in', 'POST', {

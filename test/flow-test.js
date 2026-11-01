@@ -183,7 +183,7 @@ function assert(cond, msg) {
     '物料 CSV 导入可分别读取型号和规格');
 
   const mMaster = await api('/api/materials', 'POST', {
-    name: '3M胶带母卷' + ts, brand: '3M', spec: '1200mm', unit: '支', type: 'master',
+    name: '3M胶带母卷' + ts, brand: '3M', spec: '1200mm', unit: '卷', type: 'master',
     sub_unit: 'mm', base_width: 1200, cut_fee: 0.5, cost: 480
   });
   log('建母卷物料', mMaster);

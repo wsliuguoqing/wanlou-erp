@@ -152,7 +152,7 @@ function consumeRollWidth({ docId, materialId, warehouseId, needWidth, operatorI
   let totalCost = 0;
   const openBefore = db.prepare("SELECT COUNT(*) c FROM rolls WHERE material_id=? AND warehouse_id=? AND status='open'")
     .get(materialId, warehouseId).c;
-  let closed = 0; // 本次分切把几支卷切完了
+  let closed = 0; // 本次分切把几卷切完了
   const rolls = db.prepare("SELECT * FROM rolls WHERE material_id=? AND warehouse_id=? AND status='open' ORDER BY id")
     .all(materialId, warehouseId);
   for (const roll of rolls) {
@@ -173,31 +173,31 @@ function consumeRollWidth({ docId, materialId, warehouseId, needWidth, operatorI
   }
   if (remain > 1e-6) bad('母卷可用宽度不足');
 
-  // 分切只是消耗宽度，不把整支拿走：支数只有当某支被切完（变成 used / 料头）时才减 1。
-  // 以前按「切走的宽度占总宽的比例」记成 -0.083 支，单位是支却带小数，
-  // 既看不懂，也让按流水汇总的支数和实际在库对不上。
+  // 分切只是消耗宽度，不把整卷拿走：卷数只有当某卷被切完（变成 used / 料头）时才减 1。
+  // 以前按「切走的宽度占总宽的比例」记成 -0.083 卷，单位是卷却带小数，
+  // 既看不懂，也让按流水汇总的卷数和实际在库对不上。
   writeLog({
     materialId, warehouseId, docType: 'OUT', docSn,
     delta: -closed,
     before: openBefore, after: openBefore - closed,
     cost: closed ? round4(totalCost / closed) : 0, amount: round2(totalCost),
-    remark: `分切占用 ${round3(needWidth)}mm${closed ? `，切完 ${closed} 支` : '，支数不变'}`,
+    remark: `分切占用 ${round3(needWidth)}mm${closed ? `，切完 ${closed} 卷` : '，卷数不变'}`,
     operatorId
   });
   return totalCost;
 }
 
-/** 母卷：整支出库。silent=true 时不单独写流水，由调用方汇总写一条 */
+/** 母卷：整卷出库。silent=true 时不单独写流水，由调用方汇总写一条 */
 function consumeWholeRoll({ docId, materialId, warehouseId, operatorId, docSn, silent }) {
   const roll = db.prepare("SELECT * FROM rolls WHERE material_id=? AND warehouse_id=? AND status='open' ORDER BY id LIMIT 1")
     .get(materialId, warehouseId);
-  if (!roll) bad('没有可用的整支母卷');
+  if (!roll) bad('没有可用的整卷母卷');
   db.prepare("UPDATE rolls SET width_used=width_total, status='used' WHERE id=?").run(roll.id);
   db.prepare('INSERT INTO stock_effects(doc_id,kind,material_id,warehouse_id,ref_id,width_delta,cost) VALUES (?,?,?,?,?,?,?)')
     .run(docId, 'roll_consume', materialId, warehouseId, roll.id, -(roll.width_total - roll.width_used), roll.cost);
   if (!silent) writeLog({
     materialId, warehouseId, docType: 'OUT', docSn, delta: -1,
-    before: 1, after: 0, cost: roll.cost, amount: roll.cost, remark: '整支母卷出库', operatorId
+    before: 1, after: 0, cost: roll.cost, amount: roll.cost, remark: '整卷母卷出库', operatorId
   });
   return roll.cost;
 }
@@ -536,28 +536,28 @@ function checkStockEnough(type, warehouseId, items, excludeDocId) {
         .all(agg.materialId, warehouseId);
       for (const row of agg.cutRows) {
         if (mat.base_width && row.cutWidth > mat.base_width) {
-          bad(`${mat.name} 分切宽度 ${row.cutWidth}mm 超过整支宽度 ${mat.base_width}mm`);
+          bad(`${mat.name} 分切宽度 ${row.cutWidth}mm 超过整${mat.unit}宽度 ${mat.base_width}mm`);
         }
       }
-      // 整支出库和分切都按 rolls 的 id 顺序取卷，所以被整支占掉的卷不能再算进可分切宽度
+      // 整卷出库和分切都按 rolls 的 id 顺序取卷，所以被整卷占掉的卷不能再算进可分切宽度
       const wholeNeed = Math.round(agg.wholeQty);
       const holdWhole = Math.round(hold.qty);
       if (wholeNeed > 0) {
         const availRolls = openRolls.length - holdWhole;
         if (wholeNeed > availRolls) {
-          const holdNote = holdWhole > 0 ? `（其中 ${holdWhole} 支被其他待审核单据占用${holdSources(hold, '支')}）` : '';
-          bad(`${mat.name} 可用整支 ${Math.max(0, availRolls)} 支${holdNote}，本次需要 ${wholeNeed} 支${rowNote}`);
+          const holdNote = holdWhole > 0 ? `（其中 ${holdWhole} ${mat.unit}被其他待审核单据占用${holdSources(hold, mat.unit)}）` : '';
+          bad(`${mat.name} 可用整${mat.unit} ${Math.max(0, availRolls)} ${mat.unit}${holdNote}，本次需要 ${wholeNeed} ${mat.unit}${rowNote}`);
         }
       }
       if (agg.cutWidth > 0) {
-        // 跳过被其他待审核单据和本单整支行占用的卷，再减去其他单据已分切的宽度
+        // 跳过被其他待审核单据和本单整卷行占用的卷，再减去其他单据已分切的宽度
         const availRaw = openRolls.slice(holdWhole + wholeNeed)
           .reduce((s, r) => s + (r.width_total - r.width_used), 0);
         const avail = availRaw - hold.width;
         if (agg.cutWidth > avail + 1e-6) {
           const holdNote = (hold.width > 0 || holdWhole > 0)
-            ? `（其中 ${holdWhole} 支整支 + ${round3(hold.width)}mm 被其他待审核单据占用${holdSources(hold, 'mm')}）` : '';
-          const wholeNote = wholeNeed > 0 ? `（本单另有 ${wholeNeed} 支整支出库）` : '';
+            ? `（其中 ${holdWhole} ${mat.unit}整${mat.unit} + ${round3(hold.width)}mm 被其他待审核单据占用${holdSources(hold, 'mm')}）` : '';
+          const wholeNote = wholeNeed > 0 ? `（本单另有 ${wholeNeed} ${mat.unit}整${mat.unit}出库）` : '';
           bad(`${mat.name} 可用宽度 ${round3(Math.max(0, avail))}mm${holdNote}${wholeNote}，本次需要 ${round3(agg.cutWidth)}mm${rowNote}，不足`);
         }
       }
@@ -623,7 +623,7 @@ function approveDocInner(ctx, docId) {
     };
 
     if (doc.type === 'IN') {
-      // 模式 A：胶带母卷（按宽度 mm 分切），每支建一条 rolls 记录
+      // 模式 A：胶带母卷（按宽度 mm 分切），每卷建一条 rolls 记录
       if (mat.type === 'master' && mat.sub_unit === 'mm') {
         const unitCost = it.qty > 0 ? it.amount / it.qty : 0;
         for (let i = 0; i < Math.round(it.qty); i++) {
@@ -690,7 +690,7 @@ function approveDocInner(ctx, docId) {
           ensureSubMaterial(it.material_id, it.cut_width, it.cost_price, ctx.user.userId);
           totalCost += cost;
         } else {
-          // 整支出库：逐支消耗，但只写一条汇总流水
+          // 整卷出库：逐个消耗，但只写一条汇总流水
           const n = Math.round(it.qty);
           const beforeRolls = db.prepare("SELECT COUNT(*) c FROM rolls WHERE material_id=? AND warehouse_id=? AND status='open'")
             .get(it.material_id, doc.warehouse_id).c;
@@ -705,7 +705,7 @@ function approveDocInner(ctx, docId) {
             materialId: it.material_id, warehouseId: doc.warehouse_id, docType: 'OUT', docSn: doc.sn,
             delta: -n, before: beforeRolls, after: beforeRolls - n,
             cost: n ? round4(cost / n) : 0, amount: round2(cost),
-            remark: `整支母卷出库 ${n} 支`, operatorId: ctx.user.userId
+            remark: `整${mat.unit}母卷出库 ${n} ${mat.unit}`, operatorId: ctx.user.userId
           });
           totalCost += cost;
         }
@@ -742,7 +742,7 @@ function approveDocInner(ctx, docId) {
     }
 
     else if (doc.type === 'SRET') { // 客户退货：库存增加
-      // 模式 A：胶带母卷，退整支
+      // 模式 A：胶带母卷，退整卷
       if (mat.type === 'master' && mat.sub_unit === 'mm') {
         for (let i = 0; i < Math.round(it.qty); i++) {
           const r = db.prepare(`INSERT INTO rolls(material_id,warehouse_id,batch_no,width_total,width_used,cost,status,created_at)
@@ -785,7 +785,7 @@ function approveDocInner(ctx, docId) {
     }
 
     else if (doc.type === 'PRET') { // 退回供应商：库存减少
-      // 模式 A：胶带母卷，退整支
+      // 模式 A：胶带母卷，退整卷
       if (mat.type === 'master' && mat.sub_unit === 'mm') {
         const n = Math.round(it.qty);
         const beforeRolls = db.prepare("SELECT COUNT(*) c FROM rolls WHERE material_id=? AND warehouse_id=? AND status='open'")
@@ -798,7 +798,7 @@ function approveDocInner(ctx, docId) {
           materialId: it.material_id, warehouseId: doc.warehouse_id, docType: 'PRET', docSn: doc.sn,
           delta: -n, before: beforeRolls, after: beforeRolls - n,
           cost: n ? round4(it.amount / n) : 0, amount: it.amount,
-          remark: `退回供应商 ${n} 支`, operatorId: ctx.user.userId
+          remark: `退回供应商 ${n} ${mat.unit}`, operatorId: ctx.user.userId
         });
         totalCost += it.amount;
       }
@@ -859,8 +859,8 @@ function approveDocInner(ctx, docId) {
 function revertStockEffects(ctx, doc, remark) {
   const effects = db.prepare('SELECT * FROM stock_effects WHERE doc_id=?').all(doc.id);
   // 母卷回滚要按物料汇总，回滚完再补一条 VOID 流水：
-  // 否则宽度退回去了、支数也变回 open，流水里却没有对应的 +1，
-  // 按流水汇总的支数就会比实际在库少。
+  // 否则宽度退回去了、卷数也变回 open，流水里却没有对应的 +1，
+  // 按流水汇总的卷数就会比实际在库少。
   const rollGroups = new Map();
   for (const e of effects) {
     if (e.kind === 'inv') {
@@ -893,7 +893,7 @@ function revertStockEffects(ctx, doc, remark) {
       }
     }
   }
-  // 母卷：按原出库流水的支数变动反向补一条，保证流水合计 = 在库支数
+  // 母卷：按原出库流水的卷数变动反向补一条，保证流水合计 = 在库卷数
   for (const g of rollGroups.values()) {
     const orig = db.prepare(`SELECT COALESCE(SUM(qty_change),0) d, COUNT(*) n FROM inventory_logs
                              WHERE doc_sn=? AND material_id=? AND warehouse_id=? AND doc_type='OUT'`)
@@ -906,7 +906,7 @@ function revertStockEffects(ctx, doc, remark) {
       materialId: g.materialId, warehouseId: g.warehouseId, docType: 'VOID', docSn: doc.sn,
       delta, before, after: before + delta,
       cost: round4(g.cost), amount: round2(g.cost),
-      remark: `${remark}（母卷支数回滚${delta ? ` ${delta > 0 ? '+' : ''}${round3(delta)} 支` : '，支数不变'}）`,
+      remark: `${remark}（母卷卷数回滚${delta ? ` ${delta > 0 ? '+' : ''}${round3(delta)} 卷` : '，卷数不变'}）`,
       operatorId: ctx.user.userId
     });
   }

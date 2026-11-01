@@ -36,7 +36,7 @@ function assert(cond, msg) {
 function stockOf(m) {
   if (!m || !m.id) return '—';
   if (m.type === 'master' && m.sub_unit === 'mm') {
-    return `${m.roll_count || 0} 支 / ${m.open_width || 0}mm`;
+    return `${m.roll_count || 0} ${m.unit || '卷'} / ${m.open_width || 0}mm`;
   }
   if (m.type === 'master' && m.sub_unit && m.sub_unit !== 'mm') {
     let text = `${m.stock_qty || 0} ${m.unit}`;

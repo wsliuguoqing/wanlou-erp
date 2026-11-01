@@ -341,6 +341,21 @@ console.log('\n--- 输入框版式 ---\n');
   else pass('单据/报价单/客户备注都是多行文本框，正确');
 }
 
+/* 明细表列对齐：表头有条件列时，每一行都必须渲染同样的单元格数，否则整列左移 */
+console.log('\n--- 明细表列对齐 ---\n');
+{
+  const src = fs.readFileSync(path.join(WEB, 'pages-docs.js'), 'utf8');
+  // 详情表：分切列的表头和单元格必须用同一个 hasCutCol 判断
+  if (!/hasCutCol \? '<th>分切<\/th>'/.test(src)) fail('详情表分切列表头没有跟着 hasCutCol 走');
+  else if (!/hasCutCol \? `?<td/.test(src)) fail('详情表分切单元格没有跟着 hasCutCol 走，整进整出的行会少一格');
+  else if (!/it\.material_type !== 'master'/.test(src)) fail('详情表非母卷行没有补占位单元格');
+  else pass('详情表分切列按整单是否有母卷决定，每行单元格数一致');
+
+  // 审核弹窗同样只在出库类单据显示分切列
+  if (!/const hasCutCol = key === 'out' \|\| key === 'sret'/.test(src)) fail('审核弹窗的分切列没有按单据类型判断');
+  else pass('审核弹窗只对出库/销售退货显示分切列');
+}
+
 console.log('\n========== 检查结束 ==========');
 console.log(failed ? `发现 ${failed} 个问题` : '全部通过');
 console.log('');

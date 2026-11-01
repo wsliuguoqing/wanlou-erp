@@ -51,7 +51,7 @@ async function expectFail(fn, re, m) {
     /不可分割|可分割/, '不允许手工新建子卷类型');
   await expectFail(() => api('/api/materials', 'POST', { name: '缺单位', type: 'normal' }),
     /单位/, '不填单位被拒绝');
-  await expectFail(() => api('/api/materials', 'POST', { name: '母卷无宽度', unit: '支', type: 'master' }),
+  await expectFail(() => api('/api/materials', 'POST', { name: '母卷无宽度', unit: '卷', type: 'master' }),
     /宽度/, '可分割物料必须填整支宽度');
 
   /* 3. 库存为 0 时，提交审核这一步就该被拒绝（不再拖到审核时才报错） */
