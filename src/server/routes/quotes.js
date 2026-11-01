@@ -1,0 +1,448 @@
+'use strict';
+/**
+ * 报价单模块
+ * - 销售自己开报价单：选客户 → 搜物料自动带默认售价 → 改价 → 打印/导出
+ * - 支持用 Excel 模板批量导入报价明细
+ * - 每日报价单数量统计
+ * - 报价单可一键转合同
+ * 报价单不动库存、不进审批流，与原有单据模块完全隔离。
+ */
+const { route, bad, notFound, forbidden, logAction, pageParams, pageMeta, clampPage } = require('../http-framework');
+const { db, now, today } = require('../db');
+const { buildXlsx, readTable, S } = require('../xlsx');
+const {
+  setting, round2, bizSn, materialSnapshot, defaultSalePrice, amountInWords,
+  sendFile, XLSX_MIME, customerOf, userName, scopeSqlForSales
+} = require('../biz-common');
+
+const QUOTE_STATUS = { draft: '草稿', sent: '已发出', accepted: '已成交', void: '已作废' };
+
+function quoteItems(quoteId) {
+  return db.prepare('SELECT * FROM quote_items WHERE quote_id=? ORDER BY id').all(quoteId);
+}
+
+function canSee(ctx, q) {
+  if (ctx.user.role !== 'sales') return true;
+  return q.created_by === ctx.user.userId || q.salesperson_id === ctx.user.userId;
+}
+
+/** 明细规整：物料快照 + 数量单价校验 + 金额计算 */
+function prepareItems(items) {
+  if (!Array.isArray(items) || !items.length) bad('至少添加一行报价明细');
+  return items.map((it, i) => {
+    const no = i + 1;
+    const qty = Number(it.qty) || 0;
+    const price = Number(it.price) || 0;
+    if (qty <= 0) bad(`第 ${no} 行数量必须大于 0`);
+    if (price < 0) bad(`第 ${no} 行单价不能为负`);
+    const snap = it.material_id ? materialSnapshot(it.material_id) : null;
+    if (!snap && !String(it.name || '').trim()) bad(`第 ${no} 行请先选择物料`);
+    return {
+      material_id: snap ? snap.material_id : null,
+      name: snap ? snap.name : String(it.name).trim(),
+      model: snap ? snap.model : (it.model || ''),
+      spec: snap ? snap.spec : (it.spec || ''),
+      brand: snap ? snap.brand : (it.brand || ''),
+      unit: snap ? snap.unit : (it.unit || ''),
+      qty: round3(qty),
+      price: round2(price),
+      amount: round2(qty * price),
+      remark: it.remark || ''
+    };
+  });
+}
+
+function round3(n) { return Math.round((Number(n) || 0) * 1000) / 1000; }
+
+function insertItems(quoteId, rows) {
+  const ins = db.prepare(`INSERT INTO quote_items(quote_id,material_id,name,model,spec,brand,unit,qty,price,amount,remark)
+                          VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  for (const r of rows) {
+    ins.run(quoteId, r.material_id, r.name, r.model, r.spec, r.brand, r.unit, r.qty, r.price, r.amount, r.remark);
+  }
+}
+
+function sumAmount(rows) {
+  return round2(rows.reduce((s, r) => s + (Number(r.amount) || 0), 0));
+}
+
+function saveQuote(ctx, id) {
+  const b = ctx.body || {};
+  if (id) ctx.need('quote.edit'); else ctx.need('quote.create');
+
+  const customer = customerOf(Number(b.customer_id));
+  if (!customer) bad('请选择客户');
+  if (ctx.user.role === 'sales' && customer.salesperson_id && customer.salesperson_id !== ctx.user.userId) {
+    forbidden('只能给自己负责的客户报价');
+  }
+  const rows = prepareItems(b.items);
+  const discount = Math.max(0, Number(b.discount) || 0);
+  const total = round2(sumAmount(rows) - discount);
+  const quoteDate = b.quote_date || today();
+  const salesperson = ctx.user.role === 'sales' ? ctx.user.userId : (Number(b.salesperson_id) || ctx.user.userId);
+  const status = ['draft', 'sent', 'accepted'].includes(b.status) ? b.status : 'draft';
+
+  let quoteId = id;
+  db.exec('BEGIN');
+  try {
+    if (!quoteId) {
+      const sn = bizSn('quotes', 'sn_prefix_QUOTE', 'BJ', quoteDate);
+      const r = db.prepare(`INSERT INTO quotes(sn,quote_date,customer_id,contact,phone,address,salesperson_id,
+          valid_days,status,total_amount,discount,remark,template_name,created_by,created_at,updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(sn, quoteDate, customer.id, b.contact || customer.contact || '', b.phone || customer.phone || '',
+          b.address || customer.address || '', salesperson,
+          Number(b.valid_days) || Number(setting('quote_valid_days', '30')) || 30,
+          status, total, discount, b.remark || '', b.template_name || '',
+          ctx.user.userId, now(), now());
+      quoteId = Number(r.lastInsertRowid);
+    } else {
+      const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(quoteId);
+      if (!q) notFound('报价单不存在');
+      if (!canSee(ctx, q)) forbidden('只能修改自己的报价单');
+      if (q.status === 'void') bad('已作废的报价单不能修改');
+      db.prepare(`UPDATE quotes SET quote_date=?,customer_id=?,contact=?,phone=?,address=?,salesperson_id=?,
+                  valid_days=?,status=?,total_amount=?,discount=?,remark=?,template_name=?,updated_at=? WHERE id=?`)
+        .run(quoteDate, customer.id, b.contact ?? q.contact, b.phone ?? q.phone, b.address ?? q.address,
+          salesperson, Number(b.valid_days) || q.valid_days || 30, status, total, discount,
+          b.remark ?? q.remark, b.template_name ?? q.template_name, now(), quoteId);
+      db.prepare('DELETE FROM quote_items WHERE quote_id=?').run(quoteId);
+    }
+    insertItems(quoteId, rows);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  logAction(ctx, id ? 'update' : 'create', 'quote',
+    `${id ? '修改' : '新建'}报价单 ${db.prepare('SELECT sn FROM quotes WHERE id=?').get(quoteId).sn}`);
+  return { id: quoteId, total_amount: total };
+}
+
+/* ==================== 列表 ==================== */
+route('GET', '/api/quotes', async (ctx) => {
+  ctx.need('quote.view');
+  const { keyword = '', status = '', from = '', to = '', customer_id = '' } = ctx.query;
+  let where = ' WHERE 1=1';
+  const args = [];
+  const scope = scopeSqlForSales(ctx, 'q');
+  where += scope.sql; args.push(...scope.args);
+  if (keyword) {
+    where += ' AND (q.sn LIKE ? OR c.name LIKE ? OR q.contact LIKE ?)';
+    args.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
+  }
+  if (status) { where += ' AND q.status=?'; args.push(status); }
+  if (customer_id) { where += ' AND q.customer_id=?'; args.push(Number(customer_id)); }
+  if (from) { where += ' AND q.quote_date>=?'; args.push(from); }
+  if (to) { where += ' AND q.quote_date<=?'; args.push(to); }
+
+  const base = `FROM quotes q LEFT JOIN customers c ON c.id=q.customer_id`;
+  const agg = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(q.total_amount),0) amt ${base}${where}`).get(...args);
+  const pg = clampPage(pageParams(ctx.query), agg.n);
+  const rows = db.prepare(`SELECT q.*, c.name AS customer_name, u.name AS salesperson_name,
+                                  cr.name AS creator_name
+                           ${base}
+                           LEFT JOIN users u ON u.id=q.salesperson_id
+                           LEFT JOIN users cr ON cr.id=q.created_by
+                           ${where} ORDER BY q.id DESC LIMIT ? OFFSET ?`)
+    .all(...args, pg.size, pg.offset);
+
+  // 统计：今天、本月（按当前用户可见范围，不受筛选条件影响）
+  const t = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(total_amount),0) amt FROM quotes q
+                        WHERE q.quote_date=? AND q.status!='void'${scope.sql}`).get(today(), ...scope.args);
+  const month = today().slice(0, 7);
+  const m = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(total_amount),0) amt FROM quotes q
+                        WHERE substr(q.quote_date,1,7)=? AND q.status!='void'${scope.sql}`).get(month, ...scope.args);
+
+  return {
+    list: rows.map(r => ({ ...r, statusName: QUOTE_STATUS[r.status] || r.status })),
+    page: pageMeta(agg.n, pg),
+    totalAmount: round2(agg.amt),
+    stats: {
+      todayCount: t.n, todayAmount: round2(t.amt),
+      monthCount: m.n, monthAmount: round2(m.amt),
+      allCount: agg.n
+    },
+    statusNames: QUOTE_STATUS
+  };
+});
+
+/* ==================== 每日报价数量统计 ==================== */
+route('GET', '/api/quotes/stats', async (ctx) => {
+  ctx.need('quote.view');
+  let days = parseInt(ctx.query.days, 10);
+  if (!Number.isFinite(days) || days < 1) days = 30;
+  if (days > 365) days = 365;
+  const scope = scopeSqlForSales(ctx, 'q');
+  const rows = db.prepare(`SELECT q.quote_date AS date, COUNT(*) AS count, COALESCE(SUM(q.total_amount),0) AS amount
+                           FROM quotes q
+                           WHERE q.status!='void' AND q.quote_date >= date(?, ?)${scope.sql}
+                           GROUP BY q.quote_date ORDER BY q.quote_date`)
+    .all(today(), `-${days - 1} days`, ...scope.args);
+  const map = new Map(rows.map(r => [r.date, r]));
+  // 补齐没有报价的日期，前端画柱状图不会断档。
+  // 日期一律按「字符串 + UTC 偏移」推算，避免本地时区把日期算偏一天。
+  const list = [];
+  const baseDate = new Date(`${today()}T00:00:00Z`);
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(baseDate.getTime() - i * 86400e3);
+    const key = d.toISOString().slice(0, 10);
+    const hit = map.get(key);
+    list.push({ date: key, count: hit ? hit.count : 0, amount: hit ? round2(hit.amount) : 0 });
+  }
+  const total = list.reduce((s, r) => s + r.count, 0);
+  const maxCount = list.reduce((s, r) => Math.max(s, r.count), 0);
+  return { list, days, total, maxCount, avg: round2(total / days) };
+});
+
+/* ==================== 默认售价（选物料时自动带出） ==================== */
+route('GET', '/api/quotes/default-price', async (ctx) => {
+  ctx.need('quote.view');
+  const materialId = Number(ctx.query.material_id);
+  if (!materialId) bad('缺少物料');
+  const snap = materialSnapshot(materialId);
+  if (!snap) notFound('物料不存在');
+  const d = defaultSalePrice(materialId);
+  return { ...d, unit: snap.unit, name: snap.name, sale_price: snap.sale_price };
+});
+
+/* ==================== 报价单模板（Excel） ==================== */
+route('GET', '/api/quotes/template', async (ctx) => {
+  ctx.need('quote.create');
+  const head = ['物料编号', '物料名称', '型号 / 规格', '数量', '单位', '单价', '备注'];
+  const rows = [
+    [{ v: '报价单导入模板：把下面的明细替换成要报的物料。物料编号和名称填一个即可，单价留空则自动带出默认售价。', s: S.title }],
+    [],
+    head.map(h => ({ v: h, s: S.head })),
+    [{ v: '示例：M0001', s: S.text }, { v: '示例：3M 电工胶带', s: S.text }, { v: '示例：1500# 18mm', s: S.text },
+      { v: 10, s: S.int }, { v: '卷', s: S.text }, { v: 5.5, s: S.num }, { v: '示例行，导入时自动跳过', s: S.text }]
+  ];
+  for (let i = 0; i < 12; i++) rows.push([]);
+  const buf = buildXlsx([{
+    name: '报价明细',
+    cols: [16, 30, 22, 10, 8, 12, 24],
+    rows,
+    merges: [{ s: { r: 0, c: 0 }, e: { r: 0, c: 6 } }]
+  }]);
+  return sendFile(ctx, buf, '报价单导入模板.xlsx', XLSX_MIME);
+});
+
+/* ==================== 模板导入 ==================== */
+const IMPORT_HEADER = [
+  { key: 'code', words: ['编号', '料号'] },
+  { key: 'name', words: ['物料', '名称', '产品'] },
+  { key: 'model', words: ['型号', '规格'] },
+  { key: 'qty', words: ['数量'] },
+  { key: 'unit', words: ['单位'] },
+  { key: 'price', words: ['单价', '价格'] },
+  { key: 'remark', words: ['备注', '说明'] }
+];
+
+function headerMap(cells) {
+  const map = {};
+  cells.forEach((raw, idx) => {
+    const text = String(raw || '').replace(/\s/g, '');
+    if (!text) return;
+    for (const h of IMPORT_HEADER) {
+      if (map[h.key] !== undefined) continue;
+      if (h.words.some(w => text.includes(w))) { map[h.key] = idx; break; }
+    }
+  });
+  return map;
+}
+
+route('POST', '/api/quotes/import', async (ctx) => {
+  ctx.need('quote.create');
+  const { filename = '', content = '', dryRun = true } = ctx.body || {};
+  if (!content) bad('请选择要导入的模板文件');
+  const buf = Buffer.from(String(content), 'base64');
+  if (!buf.length) bad('文件内容为空');
+  if (buf.length > 15 * 1024 * 1024) bad('文件超过 15MB，请拆分后导入');
+
+  let table;
+  try { table = readTable(buf, filename); } catch (e) { bad('无法读取文件：' + e.message); }
+  if (!Array.isArray(table) || !table.length) bad('文件里没有数据');
+
+  let headerIdx = -1, map = {};
+  for (let i = 0; i < table.length; i++) {
+    const cells = (table[i] || []).map(c => String(c || ''));
+    if (cells.some(c => c.includes('数量')) && cells.some(c => c.includes('物料') || c.includes('名称') || c.includes('产品'))) {
+      headerIdx = i; map = headerMap(cells); break;
+    }
+  }
+  if (headerIdx < 0) bad('模板格式不对：没有找到包含「物料」和「数量」的表头行');
+  if (map.qty === undefined) bad('模板缺少「数量」列');
+
+  const cell = (row, key) => (map[key] === undefined ? '' : String(row[map[key]] ?? '').trim());
+  const rows = [], errors = [];
+  for (let i = headerIdx + 1; i < table.length; i++) {
+    const r = table[i] || [];
+    const code = cell(r, 'code');
+    const name = cell(r, 'name');
+    const qtyText = cell(r, 'qty');
+    const priceText = cell(r, 'price');
+    if (!code && !name) continue;
+    if (/^示例/.test(code) || /^示例/.test(name)) continue;   // 模板里的示例行不导入
+    const qty = Number(qtyText);
+    if (!(qty > 0)) { errors.push(`第 ${i + 1} 行：数量必须大于 0`); continue; }
+
+    let mat = null;
+    if (code) mat = db.prepare('SELECT * FROM materials WHERE code=?').get(code);
+    if (!mat && name) mat = db.prepare('SELECT * FROM materials WHERE name=?').get(name);
+    if (!mat && name) mat = db.prepare('SELECT * FROM materials WHERE name LIKE ? ORDER BY id LIMIT 1').get(`%${name}%`);
+    if (!mat) { errors.push(`第 ${i + 1} 行：找不到物料「${code || name}」`); continue; }
+
+    const price = Number(priceText) > 0 ? round2(Number(priceText)) : null;
+    const d = price === null ? defaultSalePrice(mat.id) : { price, source: '表格填写' };
+    const snap = materialSnapshot(mat.id);
+    rows.push({
+      material_id: mat.id, name: snap.name,
+      model: cell(r, 'model') || snap.model,
+      unit: snap.unit, qty: round3(qty), price: d.price, priceSource: d.source,
+      amount: round2(qty * d.price), remark: cell(r, 'remark')
+    });
+  }
+
+  if (errors.length) {
+    return { aborted: true, errors, rows: [], matched: 0, total: 0 };
+  }
+  if (!rows.length) bad('文件里没有可导入的明细行');
+
+  const total = sumAmount(rows);
+  if (dryRun) {
+    return { aborted: false, errors: [], rows, matched: rows.length, total, dryRun: true };
+  }
+
+  // 确认导入：按当前选择的客户生成一张报价单
+  const customerId = Number(ctx.body.customer_id);
+  if (!customerId) bad('导入前请先选择客户');
+  ctx.body = {
+    ...ctx.body,
+    customer_id: customerId,
+    items: rows.map(r => ({ material_id: r.material_id, qty: r.qty, price: r.price, remark: r.remark })),
+    template_name: filename
+  };
+  const result = saveQuote(ctx, null);
+  return { ...result, sn: db.prepare('SELECT sn FROM quotes WHERE id=?').get(result.id).sn, imported: rows.length };
+});
+
+/* ==================== 导出 Excel ==================== */
+route('GET', '/api/quotes/:id/export', async (ctx) => {
+  ctx.need('quote.export');
+  const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(Number(ctx.params.id));
+  if (!q) notFound('报价单不存在');
+  if (!canSee(ctx, q)) forbidden('只能导出自己的报价单');
+  const items = quoteItems(q.id);
+  const customer = customerOf(q.customer_id) || {};
+  const buf = quoteSheet({ quote: q, items, customer, salesperson: userName(q.salesperson_id) });
+  return sendFile(ctx, buf, `报价单_${q.sn}.xlsx`, XLSX_MIME);
+});
+
+function quoteSheet({ quote, items, customer, salesperson }) {
+  const company = setting('company_name', '河南万楼商贸有限公司');
+  const rows = [];
+  rows.push([{ v: `${company}  报价单`, s: S.title }]);
+  rows.push([]);
+  const kv = (k, v) => [{ v: k, s: S.text }, { v: v || '', s: S.text }];
+  rows.push([...kv('报价单号：', quote.sn), { v: '报价日期：', s: S.text }, { v: quote.quote_date, s: S.text }]);
+  rows.push([...kv('客户名称：', customer.name || ''), { v: '有效期：', s: S.text }, { v: `${quote.valid_days || 30} 天`, s: S.text }]);
+  rows.push([...kv('联系人：', quote.contact || customer.contact || ''), { v: '电话：', s: S.text }, { v: quote.phone || customer.phone || '', s: S.text }]);
+  rows.push([...kv('地址：', quote.address || customer.address || ''), { v: '报价人：', s: S.text }, { v: salesperson, s: S.text }]);
+  rows.push([]);
+  rows.push(['序号', '物料名称', '型号 / 规格', '数量', '单位', '单价', '金额', '备注'].map(h => ({ v: h, s: S.head })));
+
+  let sum = 0;
+  items.forEach((it, i) => {
+    sum += Number(it.amount) || 0;
+    rows.push([
+      { v: i + 1, s: S.int },
+      { v: it.name || '', s: S.text },
+      { v: [it.model, it.spec].filter(Boolean).join(' · '), s: S.text },
+      { v: Number(it.qty) || 0, s: S.int },
+      { v: it.unit || '', s: S.text },
+      { v: Number(it.price) || 0, s: S.num },
+      { v: Number(it.amount) || 0, s: S.num },
+      { v: it.remark || '', s: S.text }
+    ]);
+  });
+  rows.push([{ v: '合计：', s: S.total }, { s: S.total }, { s: S.total }, { s: S.total }, { s: S.total }, { s: S.total },
+    { v: round2(sum), s: S.total }, { s: S.total }]);
+  if (Number(quote.discount) > 0) {
+    rows.push([{ v: '优惠：', s: S.text }, { s: S.text }, { s: S.text }, { s: S.text }, { s: S.text }, { s: S.text },
+      { v: -round2(quote.discount), s: S.num }, { s: S.text }]);
+  }
+  rows.push([{ v: '应收合计：', s: S.total }, { s: S.total }, { s: S.total }, { s: S.total }, { s: S.total }, { s: S.total },
+    { v: round2(quote.total_amount), s: S.total }, { s: S.total }]);
+  rows.push([]);
+  if (quote.remark) rows.push([{ v: `备注：${quote.remark}`, s: S.text }]);
+  rows.push([{ v: '1. 本报价为含税价，报价有效期内有效。', s: S.text }]);
+  rows.push([{ v: '2. 交货期与付款方式以双方确认的合同为准。', s: S.text }]);
+  rows.push([]);
+  rows.push([{ v: '报价人签字：', s: S.text }, { v: '', s: S.text }, { v: '客户确认（签字盖章）：', s: S.text }]);
+
+  return buildXlsx([{
+    name: '报价单',
+    cols: [6, 30, 22, 8, 6, 11, 13, 18],
+    rows,
+    merges: [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 7 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 1 } },
+      { s: { r: 3, c: 0 }, e: { r: 3, c: 1 } },
+      { s: { r: 4, c: 0 }, e: { r: 4, c: 1 } },
+      { s: { r: 5, c: 0 }, e: { r: 5, c: 1 } }
+    ]
+  }]);
+}
+
+/* ==================== 详情 ==================== */
+route('GET', '/api/quotes/:id', async (ctx) => {
+  ctx.need('quote.view');
+  const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(Number(ctx.params.id));
+  if (!q) notFound('报价单不存在');
+  if (!canSee(ctx, q)) forbidden('只能查看自己的报价单');
+  const customer = customerOf(q.customer_id);
+  return {
+    ...q,
+    statusName: QUOTE_STATUS[q.status] || q.status,
+    amount_words: amountInWords(q.total_amount),
+    items: quoteItems(q.id),
+    customer,
+    customer_name: customer?.name || '',
+    salesperson_name: userName(q.salesperson_id),
+    creator_name: userName(q.created_by),
+    contract: q.contract_id ? db.prepare('SELECT id,sn,status FROM contracts WHERE id=?').get(q.contract_id) : null
+  };
+});
+
+/* ==================== 新建 / 修改 / 状态 / 删除 ==================== */
+route('POST', '/api/quotes', async (ctx) => saveQuote(ctx, null));
+
+route('PUT', '/api/quotes/:id', async (ctx) => saveQuote(ctx, Number(ctx.params.id)));
+
+route('POST', '/api/quotes/:id/status', async (ctx) => {
+  ctx.need('quote.edit');
+  const id = Number(ctx.params.id);
+  const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(id);
+  if (!q) notFound('报价单不存在');
+  if (!canSee(ctx, q)) forbidden('只能修改自己的报价单');
+  const status = String(ctx.body.status || '');
+  if (!['draft', 'sent', 'accepted', 'void'].includes(status)) bad('状态不合法');
+  db.prepare('UPDATE quotes SET status=?, updated_at=? WHERE id=?').run(status, now(), id);
+  logAction(ctx, 'update', 'quote', `报价单 ${q.sn} 状态改为 ${QUOTE_STATUS[status]}`);
+  return { status };
+});
+
+route('DELETE', '/api/quotes/:id', async (ctx) => {
+  ctx.need('quote.delete');
+  const id = Number(ctx.params.id);
+  const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(id);
+  if (!q) notFound('报价单不存在');
+  if (ctx.user.role !== 'admin' && !canSee(ctx, q)) forbidden('只能删除自己的报价单');
+  if (q.contract_id) bad('该报价单已生成合同，不能删除；可改为作废');
+  db.prepare('DELETE FROM quote_items WHERE quote_id=?').run(id);
+  db.prepare('DELETE FROM quotes WHERE id=?').run(id);
+  logAction(ctx, 'delete', 'quote', `删除报价单 ${q.sn}`);
+  return {};
+});
+
+module.exports = { QUOTE_STATUS, quoteItems, quoteSheet, prepareItems };

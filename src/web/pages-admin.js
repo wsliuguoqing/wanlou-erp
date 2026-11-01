@@ -263,12 +263,16 @@ page('settings', () => {
         <div class="field"><label>销售退货</label><input class="inp" id="st-p-sret" value="${esc(s.sn_prefix_SRET || 'TH')}"></div>
         <div class="field"><label>采购退货</label><input class="inp" id="st-p-pret" value="${esc(s.sn_prefix_PRET || 'CGTH')}"></div>
         <div class="field"><label>盘点单</label><input class="inp" id="st-p-check" value="${esc(s.sn_prefix_CHECK || 'PD')}"></div>
+        <div class="field"><label>报价单</label><input class="inp" id="st-p-quote" value="${esc(s.sn_prefix_QUOTE || 'BJ')}"></div>
+        <div class="field"><label>合同</label><input class="inp" id="st-p-contract" value="${esc(s.sn_prefix_CONTRACT || 'HT')}"></div>
       </div>
+      <div class="hint" style="margin-top:10px">前缀改完只影响之后新建的单据，已经开出去的单号不会变。</div>
     </div>
     <div class="card pad" style="margin-bottom:16px">
       <div class="sec">业务参数</div>
       <div class="form-grid">
         <div class="field"><label>料头阈值（mm）</label><input class="inp num" id="st-waste" type="number" value="${esc(s.min_waste || '10')}"></div>
+        <div class="field"><label>报价单有效期（天）</label><input class="inp num" id="st-quote-days" type="number" min="1" value="${esc(s.quote_valid_days || '30')}"></div>
         <div class="field"><label>是否启用审批流程</label>
           <select class="inp" id="st-approval">
             <option value="1" ${s.need_approval === '1' ? 'selected' : ''}>启用（单据需审核后才动库存）</option>
@@ -313,7 +317,10 @@ async function saveSettings() {
     sn_prefix_SRET: document.getElementById('st-p-sret').value,
     sn_prefix_PRET: document.getElementById('st-p-pret').value,
     sn_prefix_CHECK: document.getElementById('st-p-check').value,
+    sn_prefix_QUOTE: document.getElementById('st-p-quote').value,
+    sn_prefix_CONTRACT: document.getElementById('st-p-contract').value,
     min_waste: document.getElementById('st-waste').value,
+    quote_valid_days: document.getElementById('st-quote-days').value,
     need_approval: document.getElementById('st-approval').value,
     login_captcha: document.getElementById('st-captcha').value
   };

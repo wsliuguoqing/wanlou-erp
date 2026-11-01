@@ -212,11 +212,163 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT
 );
 
+/* ---------------- 报价单 ----------------
+ * 独立于 docs 表：报价不动库存、不走审批流，避免影响原有单据逻辑。
+ * 物料名称/型号/单位在下单时做快照，物料改名或停用后旧报价单仍能正确打印。
+ */
+CREATE TABLE IF NOT EXISTS quotes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sn TEXT NOT NULL UNIQUE,
+  quote_date TEXT NOT NULL,
+  customer_id INTEGER,
+  contact TEXT,
+  phone TEXT,
+  address TEXT,
+  salesperson_id INTEGER,
+  valid_days INTEGER DEFAULT 30,
+  status TEXT NOT NULL DEFAULT 'draft',   -- draft 草稿 | sent 已发出 | accepted 已成交 | void 作废
+  total_amount REAL DEFAULT 0,
+  discount REAL DEFAULT 0,
+  remark TEXT,
+  template_name TEXT,
+  contract_id INTEGER,
+  created_by INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS quote_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  quote_id INTEGER NOT NULL,
+  material_id INTEGER,
+  name TEXT,
+  model TEXT,
+  spec TEXT,
+  brand TEXT,
+  unit TEXT,
+  qty REAL NOT NULL DEFAULT 0,
+  price REAL NOT NULL DEFAULT 0,
+  amount REAL NOT NULL DEFAULT 0,
+  remark TEXT
+);
+
+/* ---------------- 合同 ----------------
+ * 由报价单生成，或手工新建。电子签章单独授权（contract.sign）。
+ */
+CREATE TABLE IF NOT EXISTS contracts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sn TEXT NOT NULL UNIQUE,
+  contract_date TEXT NOT NULL,
+  quote_id INTEGER,
+  customer_id INTEGER,
+  title TEXT,
+  salesperson_id INTEGER,
+  amount REAL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'draft',   -- draft 草稿 | pending_sign 待签章 | signed 已签章 | void 作废
+  sign_status TEXT DEFAULT 'none',        -- none | signed
+  sign_no TEXT,
+  signed_at TEXT,
+  signed_by INTEGER,
+  sign_note TEXT,
+  delivery_days INTEGER DEFAULT 7,
+  pay_terms TEXT,
+  warranty TEXT,
+  remark TEXT,
+  created_by INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS contract_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contract_id INTEGER NOT NULL,
+  material_id INTEGER,
+  name TEXT,
+  model TEXT,
+  spec TEXT,
+  brand TEXT,
+  unit TEXT,
+  qty REAL NOT NULL DEFAULT 0,
+  price REAL NOT NULL DEFAULT 0,
+  amount REAL NOT NULL DEFAULT 0,
+  remark TEXT
+);
+
+/* 电子签章权限申请：销售默认没有签章权限，申请后由超管审批开通 */
+CREATE TABLE IF NOT EXISTS sign_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER,
+  username TEXT,
+  name TEXT,
+  role TEXT,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'pending', -- pending | approved | rejected
+  handled_by INTEGER,
+  handled_at TEXT,
+  handle_note TEXT,
+  created_at TEXT NOT NULL
+);
+
+/* ---------------- 供应商物料价格表 ----------------
+ * 同一供应商 + 同一物料只有一条当前价，改价写一条历史，便于追溯涨价降价。
+ */
+CREATE TABLE IF NOT EXISTS supplier_prices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  supplier_id INTEGER NOT NULL,
+  material_id INTEGER NOT NULL,
+  price REAL NOT NULL DEFAULT 0,
+  min_qty REAL DEFAULT 1,
+  lead_days INTEGER DEFAULT 0,
+  tax_rate REAL DEFAULT 13,
+  effective_date TEXT,
+  remark TEXT,
+  status INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_by INTEGER,
+  updated_at TEXT,
+  UNIQUE(supplier_id, material_id)
+);
+
+CREATE TABLE IF NOT EXISTS supplier_price_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  price_id INTEGER,
+  supplier_id INTEGER,
+  material_id INTEGER,
+  old_price REAL,
+  new_price REAL,
+  changed_by INTEGER,
+  changed_at TEXT,
+  remark TEXT
+);
+
+/* ---------------- 客户跟进 ----------------
+ * 客户档案上的跟进进度/意向度/来源是当前值，这里保留每一次跟进记录。
+ */
+CREATE TABLE IF NOT EXISTS customer_follows (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id INTEGER NOT NULL,
+  follow_date TEXT NOT NULL,
+  stage TEXT,
+  intent TEXT,
+  result TEXT,
+  content TEXT,
+  next_date TEXT,
+  created_by INTEGER,
+  created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_docs_type_date ON docs(type, doc_date);
 CREATE INDEX IF NOT EXISTS idx_docs_status ON docs(status);
 CREATE INDEX IF NOT EXISTS idx_items_doc ON doc_items(doc_id);
 CREATE INDEX IF NOT EXISTS idx_logs_mat ON inventory_logs(material_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_rolls_mat ON rolls(material_id, warehouse_id, status);
+CREATE INDEX IF NOT EXISTS idx_quote_date ON quotes(quote_date);
+CREATE INDEX IF NOT EXISTS idx_quote_items ON quote_items(quote_id);
+CREATE INDEX IF NOT EXISTS idx_contract_quote ON contracts(quote_id);
+CREATE INDEX IF NOT EXISTS idx_contract_items ON contract_items(contract_id);
+CREATE INDEX IF NOT EXISTS idx_sp_material ON supplier_prices(material_id, status);
+CREATE INDEX IF NOT EXISTS idx_sp_supplier ON supplier_prices(supplier_id);
+CREATE INDEX IF NOT EXISTS idx_cf_customer ON customer_follows(customer_id, follow_date);
 `;
 
 db.exec(SCHEMA);
@@ -257,6 +409,10 @@ const ALL_PERMISSIONS = [
   'report.carryover', 'report.summary', 'report.profit',
   'ar.view', 'ap.view',
   'payment.receive', 'payment.pay',
+  'quote.view', 'quote.create', 'quote.edit', 'quote.delete', 'quote.export',
+  'contract.view', 'contract.create', 'contract.edit', 'contract.sign', 'contract.export',
+  'price.view', 'price.manage',
+  'replenish.view',
   'cost.view',                 // 查看成本与毛利
   'user.manage', 'log.view', 'setting.manage', 'backup.manage', 'migration.manage'
 ];
@@ -266,7 +422,11 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'outbound.view', 'outbound.create', 'outbound.edit', 'outbound.delete',
     'sret.view', 'sret.create',
     'customer.view', 'customer.create', 'customer.edit',
-    'material.view', 'inventory.view', 'inventory.log', 'warehouse.view'
+    'material.view', 'inventory.view', 'inventory.log', 'warehouse.view',
+    // 报价单销售可以自己开、自己改、自己导出打印
+    'quote.view', 'quote.create', 'quote.edit', 'quote.delete', 'quote.export',
+    // 合同能看能建，但电子签章默认没有，需要向超管申请
+    'contract.view', 'contract.create', 'contract.edit', 'contract.export'
   ],
   purchaser: [
     'inbound.view', 'inbound.create', 'inbound.edit', 'inbound.delete',
@@ -274,7 +434,8 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'supplier.view', 'supplier.create', 'supplier.edit',
     'material.view', 'material.create', 'material.edit',
     'inventory.view', 'inventory.log', 'warehouse.view',
-    'check.view', 'check.create'
+    'check.view', 'check.create',
+    'price.view', 'price.manage', 'replenish.view'
   ],
   finance: [
     'outbound.view', 'outbound.invoice', 'inbound.view', 'inbound.pay',
@@ -284,6 +445,8 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'check.view',
     'report.carryover', 'report.summary', 'report.profit',
     'ar.view', 'ap.view', 'payment.receive', 'payment.pay',
+    'quote.view', 'contract.view', 'contract.export',
+    'price.view', 'replenish.view',
     'cost.view'
   ],
   manager: [
@@ -299,6 +462,9 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'check.view', 'check.create', 'check.audit',
     'report.carryover', 'report.summary', 'report.profit',
     'ar.view', 'ap.view', 'payment.receive', 'payment.pay',
+    'quote.view', 'quote.create', 'quote.edit', 'quote.export',
+    'contract.view', 'contract.create', 'contract.edit', 'contract.sign', 'contract.export',
+    'price.view', 'price.manage', 'replenish.view',
     'cost.view', 'log.view'
   ],
   admin: ALL_PERMISSIONS
@@ -396,6 +562,41 @@ function migrate() {
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_employee_no
            ON users(employee_no COLLATE NOCASE)
            WHERE employee_no IS NOT NULL AND trim(employee_no) <> ''`);
+
+  /* ---------- 2026-11 新增功能字段 ---------- */
+  // 物料默认售价：报价单选物料时自动带出这个价，不用每次凭记忆填。
+  // 与 cost 分开存，销售看不到成本也能看到售价。
+  ensureColumn('materials', 'sale_price', 'REAL DEFAULT 0');
+
+  // 客户管理：状态、意向度、来源、跟进进度、结果
+  ensureColumn('customers', 'cust_status', "TEXT DEFAULT ''");   // 潜在/跟进中/已成交/已流失
+  ensureColumn('customers', 'intent', "TEXT DEFAULT ''");        // 高/中/低
+  ensureColumn('customers', 'source', "TEXT DEFAULT ''");        // 淘宝/拼多多/京东/抖音/转介绍/手动填写
+  ensureColumn('customers', 'follow_stage', "TEXT DEFAULT ''");  // 初次接触/需求确认/已报价/谈判中/已成交
+  ensureColumn('customers', 'result', "TEXT DEFAULT ''");        // 成交/未成交/待跟进
+  ensureColumn('customers', 'last_follow_at', 'TEXT');
+  ensureColumn('customers', 'next_follow_at', 'TEXT');
+
+  // 出库单记录客户来源（淘宝、拼多多、京东、抖音、转介绍、手动填写）
+  ensureColumn('docs', 'source', "TEXT DEFAULT ''");
+
+  // 新权限补进角色权限表：老库不会重新 seed，缺行等于没有权限，
+  // 这里只补「还不存在的行」，已经手工调整过的权限不会被覆盖。
+  ensureRolePermissions();
+
+  // 报价单/合同单号前缀（老库补默认值，已有值不动）
+  const insSet = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)');
+  insSet.run('sn_prefix_QUOTE', 'BJ');
+  insSet.run('sn_prefix_CONTRACT', 'HT');
+  insSet.run('quote_valid_days', '30');
+}
+
+/** 把 ALL_PERMISSIONS 中缺失的角色权限行按默认值补上（幂等） */
+function ensureRolePermissions() {
+  const ins = db.prepare('INSERT OR IGNORE INTO role_permissions(role,permission,enabled) VALUES (?,?,?)');
+  for (const [role, perms] of Object.entries(DEFAULT_ROLE_PERMISSIONS)) {
+    for (const p of ALL_PERMISSIONS) ins.run(role, p, perms.includes(p) ? 1 : 0);
+  }
 }
 migrate();
 

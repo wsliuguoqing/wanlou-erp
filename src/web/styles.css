@@ -116,7 +116,25 @@ tbody tr:last-child td{border-bottom:none}
 .stat-val{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
 .stat-val.green{color:var(--brand)}
 .stat-val.red{color:var(--rust)}
+.stat-unit{font-size:12px;font-weight:400;color:var(--faint);margin-left:4px}
 .stat-sub{font-size:11.5px;color:var(--faint);margin-top:3px}
+
+/* 报价单每日数量柱状图 */
+.qchart{display:flex;align-items:flex-end;gap:4px;height:96px;overflow-x:auto;padding:4px 2px 0}
+.qcol{flex:1 0 18px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px}
+.qbar{width:100%;min-width:12px;background:var(--brand);border-radius:2px 2px 0 0;position:relative;
+  display:flex;align-items:flex-start;justify-content:center}
+.qbar.zero{background:var(--line)}
+.qbar span{position:absolute;top:-15px;font-size:10.5px;color:var(--brand);font-variant-numeric:tabular-nums}
+.qcol em{font-size:9.5px;color:var(--faint);font-style:normal;white-space:nowrap}
+
+/* A4 预览（弹窗里按纸样显示） */
+.a4-preview{background:#eef1ef;padding:14px;border-radius:4px}
+.a4-preview .a4{background:#fff;width:186mm;max-width:100%;padding:12mm 10mm;margin:0 auto;
+  box-shadow:0 2px 12px rgba(13,20,32,.12);font-family:"Songti SC","SimSun",宋体,serif;font-size:12px;color:#111}
+.a4-preview .a4 table.grid th,.a4-preview .a4 table.grid td{border:1px solid #444;padding:4px 6px;font-size:11px;white-space:normal}
+.a4-preview .a4 table.grid th{background:#f1f3f2;text-align:center}
+.a4-preview .a4 .info td{border:none;padding:2px 0;font-size:11.5px;white-space:normal}
 .banner{background:var(--blue-s);border:1px solid #cddfef;color:#24507a;border-radius:var(--r);padding:9px 13px;font-size:12.5px;margin-bottom:14px}
 .banner.warn{background:var(--amber-s);border-color:#ecdcbf;color:#8a5a1c}
 .banner b{font-weight:600}

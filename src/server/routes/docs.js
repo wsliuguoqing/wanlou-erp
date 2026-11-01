@@ -423,23 +423,23 @@ function writeDocAndCheck(ctx, docId, type, submit, b, meta, docDate, status, it
     const sn = makeSn(type, b.salesperson_id || ctx.user.userId, docDate);
     const r = db.prepare(`INSERT INTO docs(type,sn,doc_date,partner_id,warehouse_id,contract_sn,salesperson_id,status,
         total_amount,total_cost,invoice_status,carrier,receiver,receiver_phone,receiver_addr,remark,source_doc_id,
-        origin_doc_id,created_by,created_at,submitted_at)
-        VALUES (?,?,?,?,?,?,?,?,0,0,?,?,?,?,?,?,?,?,?,?,?)`)
+        origin_doc_id,source,created_by,created_at,submitted_at)
+        VALUES (?,?,?,?,?,?,?,?,0,0,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(type, sn, docDate, b.partner_id, b.warehouse_id, b.contract_sn || '',
         b.salesperson_id || ctx.user.userId, status,
         Number(b.invoice_status) || 0, b.carrier || '', b.receiver || '',
         b.receiver_phone || '', b.receiver_addr || '', b.remark || '',
-        b.source_doc_id || null, b.origin_doc_id || null,
+        b.source_doc_id || null, b.origin_doc_id || null, b.source || '',
         ctx.user.userId, now(), submit ? now() : null);
     id = Number(r.lastInsertRowid);
   } else {
     db.prepare(`UPDATE docs SET doc_date=?,partner_id=?,warehouse_id=?,contract_sn=?,salesperson_id=?,status=?,
                 invoice_status=?,carrier=?,receiver=?,receiver_phone=?,receiver_addr=?,remark=?,source_doc_id=?,
-                origin_doc_id=?,submitted_at=?,audit_reason=NULL WHERE id=?`)
+                origin_doc_id=?,source=?,submitted_at=?,audit_reason=NULL WHERE id=?`)
       .run(docDate, b.partner_id, b.warehouse_id, b.contract_sn || '', b.salesperson_id || ctx.user.userId,
         status, Number(b.invoice_status) || 0, b.carrier || '', b.receiver || '',
         b.receiver_phone || '', b.receiver_addr || '', b.remark || '',
-        b.source_doc_id || null, b.origin_doc_id || null, submit ? now() : null, id);
+        b.source_doc_id || null, b.origin_doc_id || null, b.source || '', submit ? now() : null, id);
     db.prepare('DELETE FROM doc_items WHERE doc_id=?').run(id);
   }
 
@@ -971,7 +971,7 @@ function listRoute(type) {
   route('GET', `/api/docs/${type.toLowerCase()}`, async (ctx) => {
     const meta = DOC_META[type];
     ctx.need(meta.view);
-    const { keyword = '', status = '', from = '', to = '', supplier = '', contract = '', model = '', customer = '', product = '', brand = '', material_keyword = '', salesperson = '' } = ctx.query;
+    const { keyword = '', status = '', from = '', to = '', supplier = '', contract = '', model = '', customer = '', product = '', brand = '', material_keyword = '', salesperson = '', source = '' } = ctx.query;
     // 条件单独拼：列表要联表取名称，合计/计数不用联表，两者参数不能混用
     let where = ' WHERE d.type = ?';
     const wArgs = [type];
@@ -992,6 +992,8 @@ function listRoute(type) {
         wArgs.push(...Array(6).fill(`%${material_keyword}%`));
       }
       if (salesperson) { where += ' AND EXISTS (SELECT 1 FROM users sf WHERE sf.id=d.salesperson_id AND (sf.name LIKE ? OR sf.employee_no LIKE ?))'; wArgs.push(`%${salesperson}%`, `%${salesperson}%`); }
+      // 客户来源筛选（淘宝 / 拼多多 / 京东 / 抖音 / 转介绍 / 手动填写）
+      if (source) { where += ' AND d.source = ?'; wArgs.push(source); }
     }
     if (status) {
       where += ' AND d.status = ?';
@@ -1336,7 +1338,7 @@ route('GET', '/api/docs', async (ctx) => {
       id: d.id, sn: d.sn, type: d.type, doc_date: d.doc_date,
       warehouse_id: d.warehouse_id, warehouse_name: whMap.get(d.warehouse_id) || '',
       partner_id: d.partner_id, partner_name: pMap.get(d.partner_id) || '',
-      contract_sn: d.contract_sn, total_amount: d.total_amount, remark: d.remark,
+      contract_sn: d.contract_sn, total_amount: d.total_amount, remark: d.remark, source: d.source || '',
       status: d.status, status_name: STATUS_NAME[d.status] || '',
       created_by: d.created_by, created_by_name: uMap.get(d.created_by) || '',
       created_at: d.created_at

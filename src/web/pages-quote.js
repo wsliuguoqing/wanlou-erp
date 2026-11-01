@@ -1,0 +1,603 @@
+/* 报价单页面：列表、每日统计、开单、模板导入、预览打印、导出、转合同 */
+'use strict';
+
+const QuoteState = {
+  list: [], page: null, stats: {}, daily: null,
+  materials: [], customers: [], draft: null, editing: null, imp: null
+};
+
+const QUOTE_STATUS_TAG = {
+  draft: ['mute', '草稿'], sent: ['info', '已发出'], accepted: ['ok', '已成交'], void: ['mute', '已作废']
+};
+function quoteStatusTag(s) {
+  const [cls, txt] = QUOTE_STATUS_TAG[s] || ['mute', s || ''];
+  return `<span class="tag ${cls}">${txt}</span>`;
+}
+
+/* ==================== 列表页 ==================== */
+page('quotes', () => {
+  const f = filterState('quotes');
+  const d = QuoteState;
+  const rows = (d.list || []).map(q => `<tr>
+    <td><a onclick="openQuoteDetail(${q.id})">${esc(q.sn)}</a></td>
+    <td class="num">${esc(q.quote_date)}</td>
+    <td>${esc(q.customer_name || '—')}</td>
+    <td>${esc(q.salesperson_name || q.creator_name || '')}</td>
+    <td class="r num"><b>${money(q.total_amount)}</b></td>
+    <td class="num">${q.valid_days || 30} 天</td>
+    <td>${quoteStatusTag(q.status)}</td>
+    <td>
+      <button class="btn sm" onclick="openQuoteDetail(${q.id})">查看</button>
+      <button class="btn sm" onclick="printQuote(${q.id})">打印</button>
+    </td>
+  </tr>`);
+
+  const stats = d.stats || {};
+  return `
+    <h1 class="pg">报价单</h1>
+    <p class="pg-sub">销售可直接给客户报价：选物料自动带出默认售价，可预览、打印、导出，也可用模板批量导入${App.user.role === 'sales' ? '（只显示你开的报价单）' : ''}</p>
+    <div class="stats">
+      <div class="stat"><div class="stat-label">今日报价单</div><div class="stat-val">${stats.todayCount || 0}<span class="stat-unit">张</span></div>
+        <div class="stat-sub">金额 ${money(stats.todayAmount || 0)}</div></div>
+      <div class="stat"><div class="stat-label">本月报价单</div><div class="stat-val">${stats.monthCount || 0}<span class="stat-unit">张</span></div>
+        <div class="stat-sub">金额 ${money(stats.monthAmount || 0)}</div></div>
+      <div class="stat"><div class="stat-label">当前筛选结果</div><div class="stat-val">${stats.allCount || 0}<span class="stat-unit">张</span></div>
+        <div class="stat-sub">合计 ${money(d.totalAmount || 0)}</div></div>
+      <div class="stat"><div class="stat-label">近 30 天日均</div><div class="stat-val">${d.daily ? d.daily.avg : 0}<span class="stat-unit">张/天</span></div>
+        <div class="stat-sub">近 30 天共 ${d.daily ? d.daily.total : 0} 张</div></div>
+    </div>
+    ${quoteChart(d.daily)}
+    <div class="bar" style="margin-top:14px">
+      <input class="inp" style="width:190px" placeholder="单号 / 客户 / 联系人" value="${esc(f.keyword || '')}" id="q-kw"
+        onkeydown="if(event.key==='Enter')loadQuotes(document.getElementById('q-kw').value)">
+      <select class="inp" style="width:130px" id="q-status" onchange="setFilter('quotes',{status:this.value});loadQuotes()">
+        <option value="">全部状态</option>
+        ${Object.entries(QUOTE_STATUS_TAG).map(([k, v]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${v[1]}</option>`).join('')}
+      </select>
+      <input class="inp" type="date" style="width:148px" id="q-from" value="${esc(f.from || '')}" onchange="setFilter('quotes',{from:this.value});loadQuotes()">
+      <span class="hint">至</span>
+      <input class="inp" type="date" style="width:148px" id="q-to" value="${esc(f.to || '')}" onchange="setFilter('quotes',{to:this.value});loadQuotes()">
+      <button class="btn" onclick="loadQuotes(document.getElementById('q-kw').value)">查询</button>
+      <div class="spacer"></div>
+      ${can('quote.create') ? `<button class="btn" onclick="downloadApi('/quotes/template','报价单导入模板.xlsx')">下载模板</button>
+      <button class="btn" onclick="openQuoteImport()">模板导入</button>` : ''}
+      ${can('quote.create') ? `<button class="btn primary" onclick="openQuoteForm()">＋ 新建报价单</button>` : ''}
+    </div>
+    ${tableWrap([
+      { label: '报价单号' }, { label: '日期' }, { label: '客户' }, { label: '销售' },
+      { label: '金额', r: 1 }, { label: '有效期' }, { label: '状态' }, { label: '操作' }
+    ], rows, '还没有报价单，点右上角新建')}
+    ${pagerBar('quotes', d.page, 'loadQuotes', '张')}`;
+});
+page('quotes').afterRender = () => { loadQuotes(); loadQuoteDaily(); };
+
+async function loadQuotes(kw) {
+  if (kw !== undefined) setFilter('quotes', { keyword: kw });
+  const f = filterState('quotes');
+  try {
+    const qs = new URLSearchParams({
+      keyword: f.keyword || '', status: f.status || '', from: f.from || '', to: f.to || '',
+      page: pgState('quotes').page, size: pgState('quotes').size
+    });
+    const d = await api('/quotes?' + qs);
+    QuoteState.list = d.list;
+    QuoteState.page = d.page;
+    QuoteState.stats = d.stats;
+    QuoteState.totalAmount = d.totalAmount;
+    if (App.route === 'quotes') document.getElementById('page').innerHTML = PAGES.quotes();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function loadQuoteDaily() {
+  try {
+    QuoteState.daily = await api('/quotes/stats?days=30');
+    if (App.route === 'quotes') document.getElementById('page').innerHTML = PAGES.quotes();
+  } catch (e) { /* 统计失败不影响列表 */ }
+}
+
+/** 近 30 天报价数量柱状图（纯 div，不用图表库） */
+function quoteChart(daily) {
+  if (!daily || !daily.list || !daily.list.length) return '';
+  const max = Math.max(1, daily.maxCount || 1);
+  const cols = daily.list.map(r => {
+    const h = r.count > 0 ? Math.max(6, Math.round((r.count / max) * 62)) : 2;
+    return `<div class="qcol" title="${r.date}：${r.count} 张，${money(r.amount)}">
+      <div class="qbar ${r.count ? '' : 'zero'}" style="height:${h}px">${r.count ? `<span>${r.count}</span>` : ''}</div>
+      <em>${r.date.slice(5)}</em>
+    </div>`;
+  }).join('');
+  return `<div class="card pad" style="margin-bottom:4px">
+    <div class="sec">近 30 天每日报价单数量</div>
+    <div class="qchart">${cols}</div>
+  </div>`;
+}
+
+/* ==================== 开单 ==================== */
+async function openQuoteForm(id) {
+  try {
+    if (!QuoteState.materials.length) QuoteState.materials = (await api('/materials?all=1')).list;
+    QuoteState.customers = (await api('/customers?all=1')).list;
+    const q = id ? await api('/quotes/' + id) : null;
+    QuoteState.editing = id || null;
+    QuoteState.draft = q ? {
+      customer_id: q.customer_id, quote_date: q.quote_date, valid_days: q.valid_days || 30,
+      discount: q.discount || 0, remark: q.remark || '', contact: q.contact || '',
+      phone: q.phone || '', address: q.address || '', status: q.status,
+      items: q.items.map(it => ({
+        material_id: it.material_id, name: it.name, model: it.model, spec: it.spec,
+        unit: it.unit, qty: it.qty, price: it.price, remark: it.remark || '', price_source: ''
+      }))
+    } : {
+      customer_id: '', quote_date: todayStr(), valid_days: Number(App.settings?.quote_valid_days || 30),
+      discount: 0, remark: '', contact: '', phone: '', address: '', status: 'draft', items: []
+    };
+    renderQuoteForm();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function renderQuoteForm() {
+  const d = QuoteState.draft;
+  const editable = !QuoteState.editing || ['draft', 'sent'].includes(d.status);
+  const itemRows = d.items.map((it, i) => `<tr data-qrow="${i}">
+    <td style="width:290px">
+      <button class="btn sm" style="width:100%;text-align:left" onclick="pickQuoteMaterial(${i})">
+        ${it.material_id
+          ? `<span class="cell-pick"><b>${esc(it.name)}</b><small>${esc([it.model, it.spec].filter(Boolean).join(' · '))} · ${esc(it.unit || '')}</small></span>`
+          : '<span class="hint">点击搜索物料</span>'}
+      </button>
+    </td>
+    <td style="width:104px"><div style="display:flex;align-items:center;gap:4px">
+      <input class="num" type="number" min="0" step="0.001" value="${it.qty ?? ''}"
+        oninput="onlyPositive(this,3);setQuoteItem(${i},'qty',this.value)" onblur="normalizeNum(this)"></div></td>
+    <td style="width:64px" class="hint">${esc(it.unit || '')}</td>
+    <td style="width:130px">
+      <input class="num" type="number" min="0" step="0.01" value="${it.price ?? ''}"
+        oninput="onlyPositive(this,2);setQuoteItem(${i},'price',this.value)" onblur="normalizeNum(this)">
+      ${it.price_source ? `<div class="hint cell-price-src">${esc(it.price_source)}</div>` : ''}
+    </td>
+    <td class="r num cell-q-amount" style="width:100px">${money((Number(it.qty) || 0) * (Number(it.price) || 0))}</td>
+    <td style="width:150px"><input class="text" value="${esc(it.remark || '')}" placeholder="备注"
+      oninput="setQuoteItem(${i},'remark',this.value,true)"></td>
+    <td style="width:38px"><button class="btn sm danger" onclick="removeQuoteItem(${i})">×</button></td>
+  </tr>`).join('');
+
+  const sum = d.items.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.price) || 0), 0);
+  const total = sum - (Number(d.discount) || 0);
+
+  const body = `
+    <div class="form-grid" style="margin-bottom:16px">
+      <div class="field"><label>报价日期 *</label>
+        <input class="inp" type="date" value="${d.quote_date}" onchange="QuoteState.draft.quote_date=this.value"></div>
+      <div class="field"><label>客户 *</label>
+        <select class="inp" onchange="changeQuoteCustomer(this.value)">
+          <option value="">请选择客户</option>
+          ${QuoteState.customers.map(c => `<option value="${c.id}" ${Number(d.customer_id) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+        </select></div>
+      <div class="field"><label>有效期（天）</label>
+        <input class="inp num" type="number" min="1" value="${d.valid_days || 30}"
+          oninput="onlyPositive(this,0);QuoteState.draft.valid_days=Number(this.value)||30"></div>
+      <div class="field"><label>联系人</label>
+        <input class="inp" value="${esc(d.contact || '')}" oninput="QuoteState.draft.contact=this.value"></div>
+      <div class="field"><label>电话</label>
+        <input class="inp" value="${esc(d.phone || '')}" oninput="onlyPhone(this);QuoteState.draft.phone=this.value"></div>
+      <div class="field"><label>地址</label>
+        <input class="inp" value="${esc(d.address || '')}" oninput="QuoteState.draft.address=this.value"></div>
+    </div>
+    <div class="sec">报价明细</div>
+    <table class="items">
+      <thead><tr><th>物料</th><th class="r">数量</th><th>单位</th><th class="r">单价</th><th class="r">金额</th><th>备注</th><th></th></tr></thead>
+      <tbody>
+        ${itemRows || `<tr><td colspan="7" class="empty" style="padding:24px">还没有明细，点下面的按钮添加物料</td></tr>`}
+        <tr><td colspan="7" style="padding:8px 6px">
+          <button class="btn sm" onclick="addQuoteItem()">＋ 添加物料</button>
+          <span class="hint" style="margin-left:10px">选物料后自动带出默认售价，可直接改价</span>
+        </td></tr>
+      </tbody>
+    </table>
+    <div class="totals-area" style="display:flex;justify-content:flex-end;align-items:flex-end;gap:26px;padding:14px 4px 2px;border-top:1px solid var(--line-2);margin-top:8px">
+      <div><div class="hint">优惠金额</div>
+        <input class="inp num" style="width:110px;text-align:right" type="number" min="0" step="0.01" value="${d.discount || ''}"
+          oninput="onlyPositive(this,2);QuoteState.draft.discount=Number(this.value)||0;refreshQuoteTotals()"></div></div>
+      <div style="text-align:right"><div class="hint">明细合计</div><b class="num" id="q-sum">${money(sum)}</b></div>
+      <div style="text-align:right"><div class="hint">应收合计</div><b class="num" id="q-total" style="font-size:17px">${money(total)}</b></div>
+    </div>
+    <div class="field" style="margin-top:14px"><label>备注 / 报价说明</label>
+      <input class="inp" value="${esc(d.remark || '')}" placeholder="如：含税含运费，有效期 30 天"
+        oninput="QuoteState.draft.remark=this.value"></div>`;
+
+  openDialog({
+    title: (QuoteState.editing ? '编辑报价单' : '新建报价单'),
+    size: 'lg',
+    body,
+    footer: `<button class="btn" onclick="closeDialog()">取消</button>
+      ${editable ? `<button class="btn" onclick="saveQuoteForm(false)">存为草稿</button>
+      <button class="btn primary" onclick="saveQuoteForm(true)">保存并发出</button>` : '<span class="hint">该报价单已不能修改</span>'}`
+  });
+}
+
+function changeQuoteCustomer(id) {
+  const c = QuoteState.customers.find(x => x.id === Number(id));
+  const d = QuoteState.draft;
+  d.customer_id = Number(id) || '';
+  if (c) {
+    d.contact = c.contact || '';
+    d.phone = c.phone || '';
+    d.address = c.address || '';
+  }
+  renderQuoteForm();
+}
+
+function setQuoteItem(i, field, val, isText) {
+  const it = QuoteState.draft.items[i];
+  if (!it) return;
+  it[field] = isText ? val : Number(val) || 0;
+  if (field === 'qty' || field === 'price') {
+    const row = document.querySelector(`.items tbody tr[data-qrow="${i}"]`);
+    const cell = row?.querySelector('.cell-q-amount');
+    if (cell) cell.textContent = money((Number(it.qty) || 0) * (Number(it.price) || 0));
+    refreshQuoteTotals();
+  }
+}
+
+function refreshQuoteTotals() {
+  const d = QuoteState.draft;
+  const sum = d.items.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.price) || 0), 0);
+  const el1 = document.getElementById('q-sum');
+  const el2 = document.getElementById('q-total');
+  if (el1) el1.textContent = money(sum);
+  if (el2) el2.textContent = money(sum - (Number(d.discount) || 0));
+}
+
+function addQuoteItem() {
+  QuoteState.draft.items.push({ material_id: '', name: '', unit: '', qty: 1, price: 0, remark: '', price_source: '' });
+  renderQuoteForm();
+  setTimeout(() => pickQuoteMaterial(QuoteState.draft.items.length - 1), 60);
+}
+
+function removeQuoteItem(i) {
+  QuoteState.draft.items.splice(i, 1);
+  renderQuoteForm();
+}
+
+/* ---------- 物料选择器 ---------- */
+function pickQuoteMaterial(index) {
+  openDialog({
+    title: '搜索物料并带出默认售价',
+    size: 'lg',
+    body: `<input class="inp" id="pq-kw" placeholder="输入名称、编号、型号、品牌，或扫条码" style="margin-bottom:10px"
+        oninput="filterQuoteMaterials(${index})">
+      <div class="tw" style="max-height:52vh">
+        <table><thead><tr><th>编号</th><th>名称</th><th>型号 / 规格</th><th>品牌</th><th>单位</th><th class="r">默认售价</th><th></th></tr></thead>
+        <tbody id="pq-body">${quoteMaterialRows(QuoteState.materials, '', index)}</tbody></table>
+      </div>`,
+    footer: `<button class="btn" onclick="closeDialog();renderQuoteForm()">返回报价单</button>`
+  });
+  setTimeout(() => document.getElementById('pq-kw')?.focus(), 50);
+}
+
+function quoteMaterialRows(list, kw, index) {
+  const k = String(kw || '').toLowerCase();
+  const filtered = list.filter(m => !k || [m.name, m.code, m.model, m.spec, m.brand, m.barcode].join(' ').toLowerCase().includes(k));
+  if (!filtered.length) return '<tr><td colspan="7" class="empty">没有匹配的物料</td></tr>';
+  return filtered.map(m => `<tr onclick="applyQuoteMaterial(${index},${m.id})" style="cursor:pointer">
+    <td class="mono">${esc(m.code)}</td>
+    <td>${esc(m.name)}</td>
+    <td>${esc([m.model_edited ? m.model : m.spec, m.model_edited ? m.spec : ''].filter(Boolean).join(' · '))}</td>
+    <td>${esc(m.brand || '')}</td>
+    <td>${esc(m.unit || '')}</td>
+    <td class="r num">${Number(m.sale_price) > 0 ? money(m.sale_price) : '<span class="hint">未维护</span>'}</td>
+    <td><button class="btn sm primary">选择</button></td>
+  </tr>`).join('');
+}
+
+function filterQuoteMaterials(index) {
+  const kw = document.getElementById('pq-kw')?.value || '';
+  const body = document.getElementById('pq-body');
+  if (body) body.innerHTML = quoteMaterialRows(QuoteState.materials, kw, index);
+}
+
+async function applyQuoteMaterial(index, materialId) {
+  const m = QuoteState.materials.find(x => x.id === Number(materialId));
+  const it = QuoteState.draft.items[index];
+  if (!m || !it) return;
+  try {
+    const d = await api('/quotes/default-price?material_id=' + materialId);
+    it.material_id = m.id;
+    it.name = m.name;
+    it.model = m.model_edited ? (m.model || '') : (m.spec || '');
+    it.spec = m.model_edited ? (m.spec || '') : '';
+    it.unit = m.unit;
+    it.price = d.price || 0;
+    it.price_source = d.source || '';
+    if (!(Number(it.qty) > 0)) it.qty = 1;
+    closeDialog();
+    renderQuoteForm();
+    if (d.price > 0) toast(`已带出${d.source}：${money(d.price)}`, 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- 保存 ---------- */
+async function saveQuoteForm(send) {
+  const d = QuoteState.draft;
+  if (!d.customer_id) return toast('请选择客户', 'err');
+  const items = d.items.filter(it => it.material_id);
+  if (!items.length) return toast('至少添加一行物料', 'err');
+  for (const it of items) {
+    if (!(Number(it.qty) > 0)) return toast(`「${it.name}」数量必须大于 0`, 'err');
+    if (!(Number(it.price) > 0)) return toast(`「${it.name}」单价必须大于 0`, 'err');
+  }
+  const body = {
+    customer_id: d.customer_id, quote_date: d.quote_date, valid_days: d.valid_days,
+    discount: d.discount || 0, remark: d.remark, contact: d.contact, phone: d.phone, address: d.address,
+    status: send ? 'sent' : (d.status === 'sent' ? 'sent' : 'draft'),
+    items: items.map(it => ({ material_id: it.material_id, qty: it.qty, price: it.price, remark: it.remark || '' }))
+  };
+  try {
+    if (QuoteState.editing) await api('/quotes/' + QuoteState.editing, 'PUT', body);
+    else await api('/quotes', 'POST', body);
+    closeDialog();
+    toast(send ? '报价单已保存并标记为已发出' : '报价单已存为草稿', 'ok');
+    loadQuotes(); loadQuoteDaily();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ==================== 详情 / 预览 / 打印 ==================== */
+async function openQuoteDetail(id) {
+  try {
+    const q = await api('/quotes/' + id);
+    const rows = q.items.map((it, i) => `<tr>
+      <td class="num" style="color:var(--faint)">${i + 1}</td>
+      <td><b>${esc(it.name)}</b>${it.remark ? `<br><small class="hint">${esc(it.remark)}</small>` : ''}</td>
+      <td>${esc([it.model, it.spec].filter(Boolean).join(' · '))}</td>
+      <td class="r num">${qty(it.qty)}</td>
+      <td>${esc(it.unit || '')}</td>
+      <td class="r num">${money(it.price)}</td>
+      <td class="r num"><b>${money(it.amount)}</b></td>
+    </tr>`).join('');
+
+    const actions = [];
+    if (can('quote.edit') && ['draft', 'sent'].includes(q.status)) {
+      actions.push(`<button class="btn" onclick="closeDialog();openQuoteForm(${q.id})">编辑</button>`);
+    }
+    if (can('quote.export')) {
+      actions.push(`<button class="btn" onclick="downloadApi('/quotes/${q.id}/export','报价单_${esc(q.sn)}.xlsx')">导出 Excel</button>`);
+    }
+    actions.push(`<button class="btn" onclick="previewQuote(${q.id})">预览 A4</button>`);
+    actions.push(`<button class="btn" onclick="printQuote(${q.id})">打印 A4</button>`);
+    if (q.status === 'sent' && can('quote.edit')) {
+      actions.push(`<button class="btn" onclick="setQuoteStatus(${q.id},'accepted')">标记已成交</button>`);
+    }
+    if (can('contract.create') && !q.contract) {
+      actions.push(`<button class="btn primary" onclick="quoteToContract(${q.id})">生成合同</button>`);
+    }
+    if (q.contract) {
+      actions.push(`<button class="btn" onclick="closeDialog();openContractDetail(${q.contract.id})">查看合同 ${esc(q.contract.sn)}</button>`);
+    }
+    if (q.status !== 'void' && can('quote.delete')) {
+      actions.push(`<button class="btn danger" onclick="voidQuote(${q.id})">作废</button>`);
+    }
+
+    openDialog({
+      title: `报价单 ${q.sn}`,
+      size: 'lg',
+      body: `
+        <div style="display:flex;gap:10px;align-items:center;margin-bottom:14px">
+          ${quoteStatusTag(q.status)}
+          <span class="hint">${esc(q.quote_date)} · 有效期 ${q.valid_days || 30} 天</span>
+        </div>
+        <div class="form-grid" style="margin-bottom:16px">
+          <div><div class="hint">客户</div><div>${esc(q.customer_name || '—')}</div></div>
+          <div><div class="hint">联系人</div><div>${esc(q.contact || '—')} ${esc(q.phone || '')}</div></div>
+          <div><div class="hint">报价人</div><div>${esc(q.salesperson_name || q.creator_name || '')}</div></div>
+          <div><div class="hint">金额</div><div><b>${money(q.total_amount)}</b></div></div>
+        </div>
+        ${q.address ? `<div class="hint" style="margin-bottom:10px">地址：${esc(q.address)}</div>` : ''}
+        <table class="items">
+          <thead><tr><th></th><th>物料</th><th>型号 / 规格</th><th class="r">数量</th><th>单位</th><th class="r">单价</th><th class="r">金额</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="7" class="empty">没有明细</td></tr>'}</tbody>
+        </table>
+        <div style="display:flex;justify-content:flex-end;gap:26px;padding-top:14px;border-top:1px solid var(--line-2);margin-top:8px">
+          ${Number(q.discount) > 0 ? `<div><div class="hint">优惠</div><b class="num">-${money(q.discount)}</b></div>` : ''}
+          <div><div class="hint">应收合计</div><b class="num" style="font-size:17px">${money(q.total_amount)}</b></div>
+        </div>
+        <div class="hint" style="margin-top:6px">大写：${esc(q.amount_words || '')}</div>
+        ${q.remark ? `<div class="hint" style="margin-top:8px">备注：${esc(q.remark)}</div>` : ''}`,
+      footer: `${actions.join('')}<button class="btn" onclick="closeDialog()">关闭</button>`
+    });
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/** 报价单 A4 版式（预览与打印共用） */
+function quoteA4(q) {
+  const company = App.settings?.company_name || '河南万楼商贸有限公司';
+  const items = q.items.map((it, i) => `<tr>
+    <td class="c">${i + 1}</td>
+    <td>${esc(it.name)}</td>
+    <td>${esc([it.model, it.spec].filter(Boolean).join(' · '))}</td>
+    <td class="r">${qty(it.qty)}</td>
+    <td class="c">${esc(it.unit || '')}</td>
+    <td class="r">${money(it.price)}</td>
+    <td class="r">${money(it.amount)}</td>
+    <td>${esc(it.remark || '')}</td>
+  </tr>`).join('');
+  const sum = q.items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+  return `
+    <h1>${esc(company)}</h1>
+    <h2>报 价 单</h2>
+    <div class="meta"><span>报价单号：${esc(q.sn)}</span><span>报价日期：${esc(q.quote_date)}</span></div>
+    <table class="info">
+      <tr><td class="k">客户名称</td><td>${esc(q.customer_name || '')}</td><td class="k">有效期</td><td>${q.valid_days || 30} 天</td></tr>
+      <tr><td class="k">联系人</td><td>${esc(q.contact || '')}</td><td class="k">联系电话</td><td>${esc(q.phone || '')}</td></tr>
+      <tr><td class="k">地址</td><td colspan="3">${esc(q.address || '')}</td></tr>
+    </table>
+    <table class="grid">
+      <thead><tr><th style="width:28px">序号</th><th>物料名称</th><th style="width:110px">型号 / 规格</th>
+        <th style="width:52px">数量</th><th style="width:36px">单位</th><th style="width:62px">单价</th>
+        <th style="width:72px">金额</th><th style="width:90px">备注</th></tr></thead>
+      <tbody>${items}</tbody>
+    </table>
+    <div class="totals">
+      <div>明细合计：<b>${money(sum)}</b></div>
+      ${Number(q.discount) > 0 ? `<div>优惠：-${money(q.discount)}</div>` : ''}
+      <div>应收合计：<b>${money(q.total_amount)}</b></div>
+      <div class="words">金额大写：${esc(q.amount_words || '')}</div>
+    </div>
+    <div class="terms">
+      <p>1. 以上报价为含税价，报价有效期内有效（${q.valid_days || 30} 天）。</p>
+      <p>2. 交货期、付款方式以双方确认的合同为准。</p>
+      <p>3. 报价人：${esc(q.salesperson_name || q.creator_name || '')}</p>
+      ${q.remark ? `<p>4. 说明：${esc(q.remark)}</p>` : ''}
+    </div>
+    <table class="sign-table">
+      <tr><td>报价人签字：</td><td>客户确认（签字盖章）：</td></tr>
+      <tr><td>日期：${esc(q.quote_date)}</td><td>日期：</td></tr>
+    </table>`;
+}
+
+async function previewQuote(id) {
+  try {
+    const q = await api('/quotes/' + id);
+    previewA4(`报价单 ${q.sn} 预览`, quoteA4(q),
+      `<button class="btn" onclick="downloadApi('/quotes/${q.id}/export','报价单_${esc(q.sn)}.xlsx')">导出 Excel</button>`);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function printQuote(id) {
+  try {
+    const q = await api('/quotes/' + id);
+    printHtml(quoteA4(q), `报价单 ${q.sn}`);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function setQuoteStatus(id, status) {
+  try {
+    await api(`/quotes/${id}/status`, 'POST', { status });
+    toast('状态已更新', 'ok');
+    closeDialog();
+    loadQuotes();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function voidQuote(id) {
+  confirmDialog('作废后该报价单不再计入统计，且不能修改。确定作废？', async () => {
+    try {
+      await api(`/quotes/${id}/status`, 'POST', { status: 'void' });
+      toast('已作废', 'ok');
+      closeDialog();
+      loadQuotes(); loadQuoteDaily();
+    } catch (e) { toast(e.message, 'err'); }
+  }, '确认作废');
+}
+
+async function quoteToContract(id) {
+  try {
+    const d = await api('/contracts', 'POST', { quote_id: id });
+    closeDialog();
+    toast('合同已生成，可在「合同」里查看和签章', 'ok');
+    go('contracts');
+    setTimeout(() => openContractDetail(d.id), 300);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ==================== 模板导入 ==================== */
+function openQuoteImport() {
+  QuoteState.imp = { filename: '', content: '', preview: null };
+  if (!QuoteState.customers.length) {
+    api('/customers?all=1').then(d => { QuoteState.customers = d.list; }).catch(() => {});
+  }
+  openDialog({
+    title: '用 Excel 模板导入报价明细',
+    size: 'lg',
+    body: `<p class="hint">先下载模板，把要报的物料填进去（物料编号或名称填一个即可，单价留空自动带出默认售价），再选择文件检查。</p>
+      <div class="form-grid" style="margin:12px 0">
+        <div class="field"><label>报价客户 *</label>
+          <select class="inp" id="qi-customer">
+            <option value="">请选择客户</option>
+            ${QuoteState.customers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+          </select></div>
+        <div class="field"><label>报价日期</label><input class="inp" type="date" id="qi-date" value="${todayStr()}"></div>
+        <div class="field"><label>选择文件（.xlsx / .csv）</label>
+          <input class="inp" type="file" id="qi-file" accept=".xlsx,.csv" onchange="readQuoteImportFile(this)"></div>
+      </div>
+      <div id="qi-preview"></div>`,
+    footer: `<button class="btn" onclick="closeDialog()">取消</button>
+      <button class="btn" onclick="downloadApi('/quotes/template','报价单导入模板.xlsx')">下载模板</button>
+      <button class="btn" id="qi-check" disabled onclick="checkQuoteImport()">检查文件</button>`
+  });
+}
+
+function readQuoteImportFile(input) {
+  const file = input.files?.[0];
+  const btn = document.getElementById('qi-check');
+  const box = document.getElementById('qi-preview');
+  if (!file) return;
+  if (file.size > 15 * 1024 * 1024) {
+    QuoteState.imp.content = '';
+    if (btn) btn.disabled = true;
+    if (box) box.innerHTML = '<div class="banner warn">文件超过 15MB，请拆分后导入</div>';
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    QuoteState.imp.filename = file.name;
+    QuoteState.imp.content = String(reader.result || '').split(',')[1] || '';
+    QuoteState.imp.preview = null;
+    if (btn) btn.disabled = !QuoteState.imp.content;
+    if (box) box.innerHTML = `<div class="banner">已选择 ${esc(file.name)}（${(file.size / 1024).toFixed(1)} KB），点「检查文件」查看匹配结果。</div>`;
+  };
+  reader.onerror = () => { if (box) box.innerHTML = '<div class="banner warn">读取文件失败，请重新选择</div>'; };
+  reader.readAsDataURL(file);
+}
+
+async function checkQuoteImport() {
+  const imp = QuoteState.imp;
+  if (!imp?.content) return toast('请先选择文件', 'err');
+  const box = document.getElementById('qi-preview');
+  if (box) box.innerHTML = '<div class="hint">正在检查文件…</div>';
+  try {
+    const d = await api('/quotes/import', 'POST', { filename: imp.filename, content: imp.content, dryRun: true });
+    imp.preview = d;
+    if (d.errors?.length) {
+      if (box) box.innerHTML = `<div class="banner warn">有 ${d.errors.length} 处需要先处理：</div>
+        <ul style="max-height:200px;overflow:auto;font-size:12px">${d.errors.map(e => `<li>${esc(e)}</li>`).join('')}</ul>`;
+      return;
+    }
+    const rows = d.rows.map((r, i) => `<tr>
+      <td class="num" style="color:var(--faint)">${i + 1}</td>
+      <td>${esc(r.name)}</td>
+      <td>${esc(r.model || '')}</td>
+      <td class="r num">${qty(r.qty)}</td>
+      <td>${esc(r.unit || '')}</td>
+      <td class="r num">${money(r.price)}</td>
+      <td class="hint">${esc(r.priceSource || '')}</td>
+      <td class="r num">${money(r.amount)}</td>
+    </tr>`).join('');
+    if (box) box.innerHTML = `<div class="banner">匹配到 ${d.rows.length} 行，合计 <b>${money(d.total)}</b>。确认后生成报价单。</div>
+      <div class="tw" style="max-height:44vh"><table>
+        <thead><tr><th></th><th>物料</th><th>型号 / 规格</th><th class="r">数量</th><th>单位</th><th class="r">单价</th><th>价格来源</th><th class="r">金额</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`;
+    const footer = document.querySelector('#modal-root .dlg-foot');
+    if (footer) footer.innerHTML = `<button class="btn" onclick="closeDialog()">取消</button>
+      <button class="btn" onclick="downloadApi('/quotes/template','报价单导入模板.xlsx')">下载模板</button>
+      <button class="btn" onclick="checkQuoteImport()">重新检查</button>
+      <button class="btn primary" onclick="confirmQuoteImport()">确认导入 ${d.rows.length} 行</button>`;
+  } catch (e) {
+    if (box) box.innerHTML = `<div class="banner warn">检查失败：${esc(e.message)}</div>`;
+  }
+}
+
+async function confirmQuoteImport() {
+  const imp = QuoteState.imp;
+  const customerId = Number(document.getElementById('qi-customer')?.value || 0);
+  if (!customerId) return toast('请先选择报价客户', 'err');
+  if (!imp?.preview || imp.preview.errors?.length) return toast('请先检查文件', 'err');
+  try {
+    const d = await api('/quotes/import', 'POST', {
+      filename: imp.filename, content: imp.content, dryRun: false,
+      customer_id: customerId, quote_date: document.getElementById('qi-date')?.value || todayStr()
+    });
+    closeDialog();
+    toast(`已生成报价单 ${d.sn}，共 ${d.imported} 行`, 'ok');
+    loadQuotes(); loadQuoteDaily();
+  } catch (e) { toast(e.message, 'err'); }
+}

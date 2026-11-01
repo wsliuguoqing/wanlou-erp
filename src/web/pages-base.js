@@ -3,40 +3,75 @@
 
 const BaseState = { customers: [], suppliers: [], materials: [], warehouses: [], salespeople: [], inv: null };
 
+/* 客户管理下拉选项（出库单客户来源也用这套） */
+const CUST_STATUS_OPTS = ['潜在', '跟进中', '已成交', '已流失'];
+const CUST_INTENT_OPTS = ['高', '中', '低'];
+const CUST_SOURCE_OPTS = ['淘宝', '拼多多', '京东', '抖音', '转介绍', '手动填写', '其他'];
+const CUST_STAGE_OPTS = ['初次接触', '需求确认', '已报价', '谈判中', '已成交', '已搁置'];
+const CUST_RESULT_OPTS = ['待跟进', '成交', '未成交', '已放弃'];
+
+function custTag(text, map) {
+  if (!text) return '<span class="hint">—</span>';
+  const cls = map[text] || 'mute';
+  return `<span class="tag ${cls}">${esc(text)}</span>`;
+}
+const CUST_STATUS_CLS = { '潜在': 'mute', '跟进中': 'info', '已成交': 'ok', '已流失': 'no' };
+const CUST_INTENT_CLS = { '高': 'ok', '中': 'wait', '低': 'mute' };
+const CUST_RESULT_CLS = { '成交': 'ok', '待跟进': 'wait', '未成交': 'mute', '已放弃': 'no' };
+
 /* ==================== 客户 ==================== */
 page('customers', () => {
   const f = filterState('customers');
   const meta = BaseState.custPage;
   const rows = (BaseState.customers || []).map(c => `<tr>
-    <td class="mono">${esc(c.code)}</td>
-    <td>${esc(c.name)}</td>
-    <td>${esc(c.contact || '')}</td>
-    <td class="num">${esc(c.phone || '')}</td>
+    <td><b>${esc(c.name)}</b><br><small class="hint mono">${esc(c.code)}</small></td>
+    <td>${esc(c.contact || '')}<br><small class="hint">${esc(c.phone || '')}</small></td>
+    <td>${custTag(c.cust_status, CUST_STATUS_CLS)}</td>
+    <td>${custTag(c.intent, CUST_INTENT_CLS)}</td>
+    <td>${esc(c.source || '—')}</td>
+    <td>${esc(c.follow_stage || '—')}</td>
+    <td>${custTag(c.result, CUST_RESULT_CLS)}</td>
     <td>${esc(c.salesperson_name || '—')}</td>
-    <td>${esc(c.level || '')}</td>
+    <td class="num hint">${esc(c.next_follow_at || '')}</td>
     <td class="r num" style="color:${c.receivable > 0 ? 'var(--amber)' : 'inherit'}">${money(c.receivable)}</td>
     <td>
+      ${can('customer.edit') ? `<button class="btn sm" onclick="followCustomer(${c.id})">跟进</button>` : ''}
       ${can('customer.edit') ? `<button class="btn sm" onclick="editCustomer(${c.id})">编辑</button>` : ''}
       ${App.user.role === 'admin' ? `<button class="btn sm danger" onclick="delCustomer(${c.id},'${esc(c.name)}')">删除</button>` : ''}
     </td>
   </tr>`);
+  const opt = (arr, cur) => arr.map(v => `<option value="${v}" ${cur === v ? 'selected' : ''}>${v}</option>`).join('');
   return `
     <h1 class="pg">客户管理</h1>
-    <p class="pg-sub">共 ${meta ? meta.total : rows.length} 个客户${App.user.role === 'sales' ? '（只显示你负责的客户）' : ''}</p>
+    <p class="pg-sub">共 ${meta ? meta.total : rows.length} 个客户${App.user.role === 'sales' ? '（只显示你负责的客户）' : ''}。状态、意向度、来源、跟进进度和结果可直接在「编辑」里改，跟进记录会留档。</p>
     <div class="bar">
-      <input class="inp" style="width:220px" placeholder="搜索名称、联系人、电话" id="cust-kw" value="${esc(f.keyword || '')}"
+      <input class="inp" style="width:190px" placeholder="搜索名称、联系人、电话" id="cust-kw" value="${esc(f.keyword || '')}"
         onkeydown="if(event.key==='Enter')loadCustomers(this.value)">
-      ${App.user.role !== 'sales' ? `<select class="inp" style="width:170px" id="cust-sales" onchange="setFilter('customers',{salesperson_id:this.value});loadCustomers()">
+      <select class="inp" style="width:110px" onchange="setFilter('customers',{cust_status:this.value});loadCustomers()">
+        <option value="">全部状态</option>${opt(CUST_STATUS_OPTS, f.cust_status)}
+      </select>
+      <select class="inp" style="width:100px" onchange="setFilter('customers',{intent:this.value});loadCustomers()">
+        <option value="">意向度</option>${opt(CUST_INTENT_OPTS, f.intent)}
+      </select>
+      <select class="inp" style="width:120px" onchange="setFilter('customers',{source:this.value});loadCustomers()">
+        <option value="">全部来源</option>${opt(CUST_SOURCE_OPTS, f.source)}
+      </select>
+      <select class="inp" style="width:130px" onchange="setFilter('customers',{follow_stage:this.value});loadCustomers()">
+        <option value="">全部跟进进度</option>${opt(CUST_STAGE_OPTS, f.follow_stage)}
+      </select>
+      ${App.user.role !== 'sales' ? `<select class="inp" style="width:150px" onchange="setFilter('customers',{salesperson_id:this.value});loadCustomers()">
         <option value="">全部负责销售</option>
         ${(BaseState.salespeople || []).map(u => `<option value="${u.id}" ${String(f.salesperson_id || '') === String(u.id) ? 'selected' : ''}>${esc(u.name)}${u.employee_no ? `（${esc(u.employee_no)}）` : ''}</option>`).join('')}
       </select>` : ''}
+      <label class="hint"><input type="checkbox" ${f.today_follow ? 'checked' : ''}
+        onchange="setFilter('customers',{today_follow:this.checked?'1':''});loadCustomers()"> 只看今日待跟进</label>
       <button class="btn" onclick="loadCustomers(document.getElementById('cust-kw').value)">搜索</button>
       <div class="spacer"></div>
       ${can('customer.create') ? `<button class="btn primary" onclick="editCustomer()">＋ 新增客户</button>` : ''}
     </div>
     ${tableWrap([
-      { label: '编号' }, { label: '客户名称' }, { label: '联系人' }, { label: '电话' },
-      { label: '负责销售' }, { label: '级别' }, { label: '应收余额', r: 1 }, { label: '操作' }
+      { label: '客户名称' }, { label: '联系人 / 电话' }, { label: '状态' }, { label: '意向度' }, { label: '来源' },
+      { label: '跟进进度' }, { label: '结果' }, { label: '负责销售' }, { label: '下次跟进' }, { label: '应收余额', r: 1 }, { label: '操作' }
     ], rows, '还没有客户，点右上角新增')}
     ${pagerBar('customers', meta, 'loadCustomers', '个')}`;
 });
@@ -46,7 +81,12 @@ async function loadCustomers(kw) {
   if (kw !== undefined) setFilter('customers', { keyword: kw });
   const f = filterState('customers');
   try {
-    const qs = new URLSearchParams({ keyword: f.keyword || '', salesperson_id: f.salesperson_id || '', page: pgState('customers').page, size: pgState('customers').size });
+    const qs = new URLSearchParams({
+      keyword: f.keyword || '', salesperson_id: f.salesperson_id || '',
+      cust_status: f.cust_status || '', intent: f.intent || '', source: f.source || '',
+      follow_stage: f.follow_stage || '', today_follow: f.today_follow || '',
+      page: pgState('customers').page, size: pgState('customers').size
+    });
     const d = await api('/customers?' + qs);
     BaseState.customers = d.list;
     BaseState.salespeople = d.salespeople || [];
@@ -58,14 +98,28 @@ async function loadCustomers(kw) {
 function editCustomer(id) {
   const c = id ? BaseState.customers.find(x => x.id === id) : {};
   const isSales = App.user.role === 'sales';
+  const opt = (arr, cur) => arr.map(v => `<option value="${v}" ${cur === v ? 'selected' : ''}>${v}</option>`).join('');
   openDialog({
     title: id ? '编辑客户' : '新增客户',
+    size: 'lg',
     body: `<div class="form-grid">
       <div class="field"><label>客户名称 *</label><input class="inp" id="c-name" value="${esc(c.name || '')}"></div>
       <div class="field"><label>联系人</label><input class="inp" id="c-contact" value="${esc(c.contact || '')}"></div>
       <div class="field"><label>电话</label><input class="inp" id="c-phone" value="${esc(c.phone || '')}"
         placeholder="手机或固话，可带横线" oninput="onlyPhone(this)"></div>
       <div class="field"><label>地址</label><input class="inp" id="c-addr" value="${esc(c.address || '')}"></div>
+      <div class="field"><label>客户状态</label>
+        <select class="inp" id="c-status"><option value="">未设置</option>${opt(CUST_STATUS_OPTS, c.cust_status)}</select></div>
+      <div class="field"><label>意向度</label>
+        <select class="inp" id="c-intent"><option value="">未设置</option>${opt(CUST_INTENT_OPTS, c.intent)}</select></div>
+      <div class="field"><label>客户来源</label>
+        <select class="inp" id="c-source"><option value="">未设置</option>${opt(CUST_SOURCE_OPTS, c.source)}</select></div>
+      <div class="field"><label>跟进进度</label>
+        <select class="inp" id="c-stage"><option value="">未设置</option>${opt(CUST_STAGE_OPTS, c.follow_stage)}</select></div>
+      <div class="field"><label>结果</label>
+        <select class="inp" id="c-result"><option value="">未设置</option>${opt(CUST_RESULT_OPTS, c.result)}</select></div>
+      <div class="field"><label>下次跟进日期</label>
+        <input class="inp" id="c-next" type="date" value="${esc(c.next_follow_at || '')}"></div>
       <div class="field"><label>客户级别</label>
         <select class="inp" id="c-level">
           ${['A', 'B', 'C'].map(l => `<option ${c.level === l ? 'selected' : ''}>${l}</option>`).join('')}
@@ -74,6 +128,7 @@ function editCustomer(id) {
       <div class="field" style="grid-column:1/-1"><label>备注</label><input class="inp" id="c-remark" value="${esc(c.remark || '')}"></div>
     </div>`,
     footer: `<button class="btn" onclick="closeDialog()">取消</button>
+      ${id ? `<button class="btn" onclick="closeDialog();openCustomerFollows(${id})">跟进记录</button>` : ''}
       <button class="btn primary" onclick="saveCustomer(${id || 0})">保存</button>`
   });
 }
@@ -85,6 +140,12 @@ async function saveCustomer(id) {
     phone: document.getElementById('c-phone').value,
     address: document.getElementById('c-addr').value,
     level: document.getElementById('c-level').value,
+    cust_status: document.getElementById('c-status').value,
+    intent: document.getElementById('c-intent').value,
+    source: document.getElementById('c-source').value,
+    follow_stage: document.getElementById('c-stage').value,
+    result: document.getElementById('c-result').value,
+    next_follow_at: document.getElementById('c-next').value,
     remark: document.getElementById('c-remark').value
   };
   const sp = document.getElementById('c-sales');
@@ -94,6 +155,74 @@ async function saveCustomer(id) {
     if (id) await api('/customers/' + id, 'PUT', body);
     else await api('/customers', 'POST', body);
     closeDialog(); toast('已保存', 'ok'); loadCustomers();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- 客户跟进 ---------- */
+function followCustomer(id) {
+  const c = (BaseState.customers || []).find(x => x.id === id) || {};
+  const opt = (arr, cur) => arr.map(v => `<option value="${v}" ${cur === v ? 'selected' : ''}>${v}</option>`).join('');
+  openDialog({
+    title: `跟进客户：${c.name || ''}`,
+    body: `<div class="form-grid">
+      <div class="field"><label>跟进日期</label><input class="inp" id="cf-date" type="date" value="${todayStr()}"></div>
+      <div class="field"><label>跟进进度</label>
+        <select class="inp" id="cf-stage"><option value="">保持当前</option>${opt(CUST_STAGE_OPTS, '')}</select></div>
+      <div class="field"><label>意向度</label>
+        <select class="inp" id="cf-intent"><option value="">保持当前</option>${opt(CUST_INTENT_OPTS, '')}</select></div>
+      <div class="field"><label>结果</label>
+        <select class="inp" id="cf-result"><option value="">保持当前</option>${opt(CUST_RESULT_OPTS, '')}</select></div>
+      <div class="field"><label>客户状态</label>
+        <select class="inp" id="cf-status"><option value="">保持当前</option>${opt(CUST_STATUS_OPTS, '')}</select></div>
+      <div class="field"><label>下次跟进日期</label><input class="inp" id="cf-next" type="date" value="${esc(c.next_follow_at || '')}"></div>
+      <div class="field" style="grid-column:1/-1"><label>跟进内容 *</label>
+        <textarea class="inp" id="cf-content" rows="3" placeholder="如：电话沟通，客户要 10 套，等报价"></textarea></div>
+    </div>
+    <div class="hint" style="margin-top:10px">保存后客户档案上的进度、意向度、结果会同步为本次填写值。</div>`,
+    footer: `<button class="btn" onclick="closeDialog()">取消</button>
+      <button class="btn" onclick="closeDialog();openCustomerFollows(${id})">查看历史</button>
+      <button class="btn primary" onclick="saveCustomerFollow(${id})">保存跟进</button>`
+  });
+}
+
+async function saveCustomerFollow(id) {
+  const content = document.getElementById('cf-content').value.trim();
+  if (!content) return toast('请填写跟进内容', 'err');
+  const body = {
+    follow_date: document.getElementById('cf-date').value || todayStr(),
+    stage: document.getElementById('cf-stage').value,
+    intent: document.getElementById('cf-intent').value,
+    result: document.getElementById('cf-result').value,
+    cust_status: document.getElementById('cf-status').value,
+    next_date: document.getElementById('cf-next').value,
+    content
+  };
+  try {
+    await api(`/customers/${id}/follows`, 'POST', body);
+    closeDialog(); toast('跟进已记录', 'ok'); loadCustomers();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function openCustomerFollows(id) {
+  try {
+    const d = await api(`/customers/${id}/follows`);
+    const rows = d.list.map(f => `<tr>
+      <td class="num">${esc(f.follow_date)}</td>
+      <td>${esc(f.stage || '')}</td>
+      <td>${esc(f.intent || '')}</td>
+      <td>${esc(f.result || '')}</td>
+      <td style="white-space:normal">${esc(f.content || '')}</td>
+      <td class="num hint">${esc(f.next_date || '')}</td>
+      <td class="hint">${esc(f.user_name || '')}</td>
+    </tr>`).join('');
+    openDialog({
+      title: `${d.customer?.name || ''} 跟进记录`,
+      size: 'lg',
+      body: tableWrap([{ label: '日期' }, { label: '进度' }, { label: '意向' }, { label: '结果' }, { label: '内容' },
+        { label: '下次跟进' }, { label: '记录人' }], rows, '还没有跟进记录'),
+      footer: `<button class="btn" onclick="closeDialog()">关闭</button>
+        ${can('customer.edit') ? `<button class="btn primary" onclick="closeDialog();followCustomer(${id})">新增跟进</button>` : ''}`
+    });
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -203,6 +332,7 @@ page('materials', () => {
     <td class="mono">${esc(m.code)}</td>
     <td><span class="tag ${m.type === 'master' ? 'info' : m.type === 'sub' ? 'wait' : 'mute'}">${esc(m.typeName || '')}</span></td>
     <td class="r num">${esc(stockOf(m))}</td>
+    <td class="r num">${Number(m.sale_price) > 0 ? money(m.sale_price) : '<span class="hint">未维护</span>'}</td>
     ${showCost ? `<td class="r num">${money(m.cost)} / ${esc(m.type === 'master' && m.sub_unit && m.sub_unit !== 'mm' ? m.sub_unit : m.unit)}</td>` : ''}
     <td>
       ${can('material.edit') ? `<button class="btn sm" onclick="editMaterial(${m.id})">编辑</button>` : ''}
@@ -231,7 +361,7 @@ page('materials', () => {
     </div>
     ${tableWrap([
       { label: '名称' }, { label: '型号' }, { label: '规格' }, { label: '品牌' }, { label: '单位' }, { label: '编号' },
-      { label: '类型' }, { label: '库存', r: 1 }, ...(showCost ? [{ label: '成本', r: 1 }] : []), { label: '操作' }
+      { label: '类型' }, { label: '库存', r: 1 }, { label: '默认售价', r: 1 }, ...(showCost ? [{ label: '成本', r: 1 }] : []), { label: '操作' }
     ], rows, '还没有物料')}
     ${pagerBar('materials', meta, 'loadMaterials', '个')}`;
 });
@@ -417,6 +547,10 @@ function editMaterial(id) {
       <div class="field"><label>安全库存</label>
         <input class="inp num" id="m-safety" type="number" min="0" step="1" value="${m.safety_stock ?? 0}"
           oninput="onlyPositive(this,0)" onblur="normalizeNum(this)"></div>
+      <div class="field"><label>默认售价</label>
+        <input class="inp num" id="m-saleprice" type="number" min="0" step="0.01" value="${Number(m.sale_price) > 0 ? m.sale_price : ''}"
+          oninput="onlyPositive(this,2)" placeholder="如 88.00">
+        <span class="hint">报价单选该物料时自动带出；不填则取上次报价或成交价</span></div>
       <div class="field" id="m-subunit-f" style="display:none">
         <label>零单位 *</label>
         <select class="inp" id="m-subunit" onchange="updateConvHint()">
@@ -477,7 +611,8 @@ async function saveMaterial(id) {
     unit: document.getElementById('m-unit').value.trim(),
     type,
     barcode: document.getElementById('m-barcode').value,
-    safety_stock: Number(document.getElementById('m-safety').value) || 0
+    safety_stock: Number(document.getElementById('m-safety').value) || 0,
+    sale_price: Number(document.getElementById('m-saleprice').value) || 0
   };
   if (type === 'master') {
     body.sub_unit = document.getElementById('m-subunit').value;

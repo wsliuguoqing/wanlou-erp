@@ -371,4 +371,4 @@ function readTable(buf, filename = '') {
   return parseCsv(text);
 }
 
-module.exports = { buildXlsx, readSheet, readTable, parseCsv, S, colName };
+module.exports = { buildXlsx, readSheet, readTable, parseCsv, S, colName, zipStore, escXml };

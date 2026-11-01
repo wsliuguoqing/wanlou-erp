@@ -121,7 +121,8 @@ function assert(cond, msg) {
   cableStock = await api('/api/inventory');
   cableRow = cableStock.list.find(r => r.material_id === mCable.id);
   assert(cableRow.qty === 1 && Math.abs(cableRow.sub_qty - 29.8) < 1e-8, '出库后库存为 1 卷 + 29.8 米');
-  const cableSummary = await api('/api/reports/summary?from=2026-10-01&to=2026-10-31');
+  const cableDay = cableInDetail.doc_date;
+  const cableSummary = await api('/api/reports/summary?from=' + cableDay + '&to=' + cableDay);
   const cableReportRow = cableSummary.list.find(r => r.code === mCable.code);
   assert(cableReportRow && cableReportRow.unit === '米' && cableReportRow.in_qty === 150 && cableReportRow.out_qty === 20.2 && cableReportRow.closing === 129.8,
     '进销存汇总按米统计整进零出物料，不误按胶带支数统计');

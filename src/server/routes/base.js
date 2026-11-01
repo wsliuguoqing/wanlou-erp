@@ -5,7 +5,7 @@ const { db, now } = require('../db');
 /* ==================== 客户 ==================== */
 route('GET', '/api/customers', async (ctx) => {
   ctx.need('customer.view');
-  const { keyword = '', status = '', salesperson_id = '' } = ctx.query;
+  const { keyword = '', status = '', salesperson_id = '', cust_status = '', intent = '', source = '', follow_stage = '', result = '' } = ctx.query;
   let sql = `FROM customers c LEFT JOIN users u ON u.id = c.salesperson_id WHERE 1=1`;
   const args = [];
   // 销售员只能看自己负责的客户
@@ -13,6 +13,14 @@ route('GET', '/api/customers', async (ctx) => {
   if (salesperson_id) { sql += ' AND c.salesperson_id = ?'; args.push(Number(salesperson_id)); }
   if (keyword) { sql += ' AND (c.name LIKE ? OR c.contact LIKE ? OR c.phone LIKE ? OR c.code LIKE ?)'; args.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`); }
   if (status !== '') { sql += ' AND c.status=?'; args.push(Number(status)); }
+  // 客户管理：状态 / 意向度 / 来源 / 跟进进度 / 结果
+  if (cust_status) { sql += ' AND c.cust_status=?'; args.push(cust_status); }
+  if (intent) { sql += ' AND c.intent=?'; args.push(intent); }
+  if (source) { sql += ' AND c.source=?'; args.push(source); }
+  if (follow_stage) { sql += ' AND c.follow_stage=?'; args.push(follow_stage); }
+  if (result) { sql += ' AND c.result=?'; args.push(result); }
+  // 今日待跟进
+  if (ctx.query.today_follow === '1') { sql += " AND c.next_follow_at IS NOT NULL AND c.next_follow_at<>'' AND c.next_follow_at<=date('now','+8 hours')"; }
 
   const total = db.prepare('SELECT COUNT(*) AS n ' + sql).get(...args).n;
   const pg = clampPage(pageParams(ctx.query), total);
@@ -32,6 +40,47 @@ route('GET', '/api/customers', async (ctx) => {
   };
 });
 
+/* ---------- 客户跟进记录 ---------- */
+route('GET', '/api/customers/:id/follows', async (ctx) => {
+  ctx.need('customer.view');
+  const id = Number(ctx.params.id);
+  const c = db.prepare('SELECT * FROM customers WHERE id=?').get(id);
+  if (!c) notFound('客户不存在');
+  if (ctx.user.role === 'sales' && c.salesperson_id !== ctx.user.userId) forbidden('只能查看自己负责的客户');
+  const list = db.prepare(`SELECT f.*, u.name AS user_name FROM customer_follows f
+                           LEFT JOIN users u ON u.id=f.created_by
+                           WHERE f.customer_id=? ORDER BY f.follow_date DESC, f.id DESC`).all(id);
+  return { list, customer: c };
+});
+
+route('POST', '/api/customers/:id/follows', async (ctx) => {
+  ctx.need('customer.edit');
+  const id = Number(ctx.params.id);
+  const c = db.prepare('SELECT * FROM customers WHERE id=?').get(id);
+  if (!c) notFound('客户不存在');
+  if (ctx.user.role === 'sales' && c.salesperson_id !== ctx.user.userId) forbidden('只能跟进自己负责的客户');
+  const b = ctx.body || {};
+  const content = String(b.content || '').trim();
+  if (!content) bad('请填写跟进内容');
+  const followDate = b.follow_date || now().slice(0, 10);
+  db.prepare(`INSERT INTO customer_follows(customer_id,follow_date,stage,intent,result,content,next_date,created_by,created_at)
+              VALUES (?,?,?,?,?,?,?,?,?)`)
+    .run(id, followDate, b.stage || '', b.intent || '', b.result || '', content, b.next_date || '',
+      ctx.user.userId, now());
+  // 客户档案上的当前值同步更新，列表里一眼能看到最新进度
+  db.prepare(`UPDATE customers SET
+                follow_stage = COALESCE(NULLIF(?,''), follow_stage),
+                intent       = COALESCE(NULLIF(?,''), intent),
+                result       = COALESCE(NULLIF(?,''), result),
+                cust_status  = COALESCE(NULLIF(?,''), cust_status),
+                last_follow_at = ?,
+                next_follow_at = ?
+              WHERE id=?`)
+    .run(b.stage || '', b.intent || '', b.result || '', b.cust_status || '', followDate, b.next_date || '', id);
+  logAction(ctx, 'follow', 'customer', `跟进客户 ${c.name}：${content.slice(0, 40)}`);
+  return { id };
+});
+
 route('POST', '/api/customers', async (ctx) => {
   ctx.need('customer.create');
   const { name, contact, phone, address, salesperson_id, level, remark } = ctx.body;
@@ -39,9 +88,12 @@ route('POST', '/api/customers', async (ctx) => {
   const code = ctx.body.code || nextCode('customers', 'C');
   if (db.prepare('SELECT id FROM customers WHERE name=?').get(name)) bad('客户名称已存在');
   const sp = ctx.user.role === 'sales' ? ctx.user.userId : (salesperson_id || null);
-  const r = db.prepare(`INSERT INTO customers(code,name,contact,phone,address,salesperson_id,level,remark,status,created_at)
-                        VALUES (?,?,?,?,?,?,?,?,1,?)`)
-    .run(code, name, contact || '', phone || '', address || '', sp, level || 'C', remark || '', now());
+  const r = db.prepare(`INSERT INTO customers(code,name,contact,phone,address,salesperson_id,level,remark,status,created_at,
+                        cust_status,intent,source,follow_stage,result,next_follow_at)
+                        VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?)`)
+    .run(code, name, contact || '', phone || '', address || '', sp, level || 'C', remark || '', now(),
+      ctx.body.cust_status || '', ctx.body.intent || '', ctx.body.source || '',
+      ctx.body.follow_stage || '', ctx.body.result || '', ctx.body.next_follow_at || '');
   logAction(ctx, 'create', 'customer', `新增客户 ${name}`);
   return { id: Number(r.lastInsertRowid), code };
 });
@@ -53,9 +105,12 @@ route('PUT', '/api/customers/:id', async (ctx) => {
   if (!c) notFound('客户不存在');
   if (ctx.user.role === 'sales' && c.salesperson_id !== ctx.user.userId) forbidden('只能修改自己负责的客户');
   const b = ctx.body;
-  db.prepare(`UPDATE customers SET name=?,contact=?,phone=?,address=?,salesperson_id=?,level=?,remark=? WHERE id=?`)
+  db.prepare(`UPDATE customers SET name=?,contact=?,phone=?,address=?,salesperson_id=?,level=?,remark=?,
+              cust_status=?,intent=?,source=?,follow_stage=?,result=?,next_follow_at=? WHERE id=?`)
     .run(b.name ?? c.name, b.contact ?? c.contact, b.phone ?? c.phone, b.address ?? c.address,
-      b.salesperson_id ?? c.salesperson_id, b.level ?? c.level, b.remark ?? c.remark, id);
+      b.salesperson_id ?? c.salesperson_id, b.level ?? c.level, b.remark ?? c.remark,
+      b.cust_status ?? c.cust_status, b.intent ?? c.intent, b.source ?? c.source,
+      b.follow_stage ?? c.follow_stage, b.result ?? c.result, b.next_follow_at ?? c.next_follow_at, id);
   logAction(ctx, 'update', 'customer', `编辑客户 ${c.name}`);
   return {};
 });
@@ -210,14 +265,15 @@ route('POST', '/api/materials', async (ctx) => {
   }
   const code = b.code || nextCode('materials', 'M');
   if (db.prepare('SELECT id FROM materials WHERE code=?').get(code)) bad('物料编号已存在');
-  const r = db.prepare(`INSERT INTO materials(code,name,model,model_edited,brand,spec,unit,sub_unit,type,barcode,base_width,min_waste,cut_fee,parent_id,safety_stock,cost,batch_manage,created_by,status,created_at)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)`)
+  const r = db.prepare(`INSERT INTO materials(code,name,model,model_edited,brand,spec,unit,sub_unit,type,barcode,base_width,min_waste,cut_fee,parent_id,safety_stock,cost,sale_price,batch_manage,created_by,status,created_at)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)`)
     .run(code, b.name, b.model || '', 1, b.brand || '', b.spec || '', b.unit,
       type === 'master' ? b.sub_unit : '', type, b.barcode || '',
       type === 'master' ? Number(b.base_width) : null,
       0, 0,   // 分切费与料头阈值已废弃，固定写 0
       b.parent_id || null, Number(b.safety_stock) || 0,
       0,  // 成本由入库单决定，新建物料时一律为 0
+      Number(b.sale_price) || 0,   // 默认售价，报价单自动带出
       b.batch_manage ? 1 : 0, ctx.user.userId, now());
   logAction(ctx, 'create', 'material', `新增物料 ${b.name}`);
   return { id: Number(r.lastInsertRowid), code };
@@ -229,11 +285,13 @@ route('PUT', '/api/materials/:id', async (ctx) => {
   const m = db.prepare('SELECT * FROM materials WHERE id=?').get(id);
   if (!m) notFound('物料不存在');
   const b = ctx.body;
-  db.prepare(`UPDATE materials SET name=?,model=?,model_edited=1,brand=?,spec=?,unit=?,sub_unit=?,barcode=?,base_width=?,safety_stock=?,batch_manage=? WHERE id=?`)
+  db.prepare(`UPDATE materials SET name=?,model=?,model_edited=1,brand=?,spec=?,unit=?,sub_unit=?,barcode=?,base_width=?,safety_stock=?,sale_price=?,batch_manage=? WHERE id=?`)
     .run(b.name ?? m.name, b.model ?? m.model ?? '', b.brand ?? m.brand, b.spec ?? m.spec, b.unit ?? m.unit,
       b.sub_unit ?? m.sub_unit, b.barcode ?? m.barcode,
       b.base_width ?? m.base_width,
-      b.safety_stock ?? m.safety_stock, b.batch_manage ?? m.batch_manage, id);
+      b.safety_stock ?? m.safety_stock,
+      b.sale_price === undefined ? (Number(m.sale_price) || 0) : (Number(b.sale_price) || 0),
+      b.batch_manage ?? m.batch_manage, id);
   logAction(ctx, 'update', 'material', `编辑物料 ${m.name}`);
   return {};
 });

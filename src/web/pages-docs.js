@@ -10,12 +10,15 @@ const DOC_CONF = {
 
 const DocState = { listData: {}, filter: {} };
 
+/* 出库单客户来源选项 */
+const DOC_SOURCES = ['淘宝', '拼多多', '京东', '抖音', '转介绍', '手动填写'];
+
 /* ---------------- 列表页 ---------------- */
 function makeDocListPage(key) {
   const conf = DOC_CONF[key];
   // 默认不限日期，避免单据因日期填错而看不到；需要时再手动筛选
   const f = DocState.filter[key] = Object.assign(
-    { keyword: '', status: '', from: '', to: '', supplier: '', contract: '', model: '', customer: '', product: '', brand: '', material_keyword: '', salesperson: '' },
+    { keyword: '', status: '', from: '', to: '', supplier: '', contract: '', model: '', customer: '', product: '', brand: '', material_keyword: '', salesperson: '', source: '' },
     DocState.filter[key] || {}
   );
 
@@ -34,6 +37,7 @@ function makeDocListPage(key) {
         <td class="num">${esc(r.doc_date)}</td>
         <td>${esc(partner)}</td>
         <td>${esc(key === 'out' ? (r.salesperson_name || r.creator_name || '') : (r.creator_name || ''))}</td>
+        ${key === 'out' ? `<td>${r.source ? `<span class="tag info">${esc(r.source)}</span>` : '<span class="hint">—</span>'}</td>` : ''}
         <td class="mono">${esc(r.contract_sn || '—')}</td>
         <td class="r num"><b>${money(r.total_amount)}</b></td>
         ${showCostCol ? `<td class="r num">${money(r.total_cost)}</td>` : ''}
@@ -75,7 +79,11 @@ function makeDocListPage(key) {
           <input class="inp" style="width:120px" placeholder="品牌" value="${esc(f.brand)}" oninput="DocState.filter.out.brand=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">
           <input class="inp" style="width:140px" placeholder="物料关键词" value="${esc(f.material_keyword)}" oninput="DocState.filter.out.material_keyword=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">
           <input class="inp" style="width:140px" placeholder="销售人员 / 工号" value="${esc(f.salesperson)}" oninput="DocState.filter.out.salesperson=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">
-          <input class="inp" style="width:150px" placeholder="销售合同编号" value="${esc(f.contract)}" oninput="DocState.filter.out.contract=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">` : ''}
+          <input class="inp" style="width:150px" placeholder="销售合同编号" value="${esc(f.contract)}" oninput="DocState.filter.out.contract=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">
+          <select class="inp" style="width:130px" onchange="DocState.filter.out.source=this.value;loadDocList('out')">
+            <option value="">全部来源</option>
+            ${DOC_SOURCES.map(s => `<option value="${s}" ${f.source === s ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>` : ''}
         <button class="btn" onclick="loadDocList('${key}')">查询</button>
         ${Object.values(f).some(Boolean) ? `<button class="btn" onclick="resetDocFilter('${key}')">清空条件</button>` : ''}
         <div class="spacer"></div>
@@ -83,6 +91,7 @@ function makeDocListPage(key) {
       </div>
       ${tableWrap([
         { label: conf.title + '号' }, { label: '日期' }, { label: conf.partnerLabel }, { label: key === 'out' ? '销售人员' : '制单人' },
+        ...(key === 'out' ? [{ label: '客户来源' }] : []),
         { label: '合同号' }, { label: '金额', r: 1 },
         ...(can('cost.view') && key !== 'in' && key !== 'pret' ? [{ label: '成本', r: 1 }, { label: '毛利', r: 1 }] : []),
         { label: '状态' },
@@ -96,7 +105,7 @@ function makeDocListPage(key) {
 }
 
 function resetDocFilter(key) {
-  DocState.filter[key] = { keyword: '', status: '', from: '', to: '', supplier: '', contract: '', model: '', customer: '', product: '', brand: '', material_keyword: '', salesperson: '' };
+  DocState.filter[key] = { keyword: '', status: '', from: '', to: '', supplier: '', contract: '', model: '', customer: '', product: '', brand: '', material_keyword: '', salesperson: '', source: '' };
   pgState('docs-' + key).page = 1;
   loadDocList(key);
 }
@@ -294,6 +303,8 @@ async function openDocForm(key, docId) {
       invoice_status: doc.invoice_status, carrier: doc.carrier || '',
       receiver: doc.receiver || '', receiver_phone: doc.receiver_phone || '',
       receiver_addr: doc.receiver_addr || '', remark: doc.remark || '',
+      source: doc.source || '',
+      source_text: doc.source && !DOC_SOURCES.includes(doc.source) ? doc.source : '',
       items: doc.items.map(i => {
         const m = Draft.materials.find(x => x.id === i.material_id) || {};
         if (isSplitPack(m)) {
@@ -319,6 +330,7 @@ async function openDocForm(key, docId) {
       doc_date: todayStr(), partner_id: '', warehouse_id: Draft.warehouses[0]?.id || '',
       contract_sn: '', salesperson_id: App.user.id, invoice_status: 0,
       carrier: '', receiver: '', receiver_phone: '', receiver_addr: '', remark: '',
+      source: '', source_text: '',
       items: []
     };
 
@@ -368,6 +380,7 @@ function renderDocForm(key) {
           ${m.id ? `<span class="cell-pick"><b>${esc(m.name)}</b><small>${esc(m.code)}${modelAndSpec ? ' · ' + esc(modelAndSpec) : ''} · ${esc(m.unit || '')}</small>${measureHint ? `<small class="hint">${esc(measureHint)}</small>` : ''}</span>` : '<span class="hint">点击选择物料</span>'}
         </button>
         ${m.id && isOut ? `<div class="hint" style="margin-top:3px">本仓现存 ${esc(avail)}</div>` : ''}
+        ${m.id && key === 'in' && can('price.view') ? `<button class="btn sm" style="margin-top:3px" onclick="openMaterialCompare(${m.id})">比价</button>` : ''}
       </td>
       ${showCutCol ? (needCut
         ? `<td style="width:100px"><div style="display:flex;align-items:center;gap:4px"><input class="num" type="number" min="0" step="1" placeholder="宽度" value="${it.cut_width || ''}"
@@ -383,7 +396,8 @@ function renderDocForm(key) {
           oninput="onlyPositive(this,${qtyDec});setItem(${i},'qty',this.value,'${key}')" onblur="normalizeNum(this)"><span class="hint">${esc(m.unit || '')}</span></div></td>`}
       <td style="width:138px"><input class="num ${it._priceWarn ? 'warn' : ''}" type="number" min="0" step="0.01" value="${it.price ?? ''}" title="${esc(priceLabel)}"
         oninput="onlyPositive(this,2);setItem(${i},'price',this.value,'${key}')" onblur="normalizeNum(this)">
-        ${isPackSplit ? `<div class="hint cell-price-unit">${esc(priceLabel)}</div>` : ''}</td>
+        ${isPackSplit ? `<div class="hint cell-price-unit">${esc(priceLabel)}</div>` : ''}
+        ${key === 'in' && can('price.view') ? `<div class="hint cell-best" data-mid="${m.id || ''}"></div>` : ''}</td>
       <td class="r num cell-amount" style="width:110px">${money(amount)}</td>
       ${showCost ? `<td class="r num cell-cost-price" style="width:104px;color:var(--muted)">${formatCostWithUnit(costPrice, m)}</td>
       <td class="r num cell-cost-amount" style="width:104px;color:var(--muted)">${formatCost(costAmount)}</td>` : ''}
@@ -416,6 +430,14 @@ function renderDocForm(key) {
         </select></div>
       <div class="field"><label>合同号</label>
         <input class="inp" value="${esc(d.contract_sn)}" oninput="Draft.data.contract_sn=this.value"></div>
+      ${key === 'out' ? `<div class="field"><label>客户来源</label>
+        <select class="inp" onchange="changeDocSource(this.value,'${key}')">
+          <option value="">未填写</option>
+          ${DOC_SOURCES.map(s => `<option value="${s}" ${d.source === s ? 'selected' : ''}>${s}</option>`).join('')}
+        </select>
+        ${d.source === '手动填写' ? `<input class="inp" style="margin-top:6px" placeholder="填写实际来源，如 展会 / 老客户介绍"
+          value="${esc(d.source_text || '')}" oninput="Draft.data.source_text=this.value">` : ''}
+      </div>` : ''}
       ${conf.needSales && key === 'out' ? `<div class="field"><label>开票状态</label>
         <select class="inp" onchange="Draft.data.invoice_status=Number(this.value)">
           <option value="0" ${d.invoice_status === 0 ? 'selected' : ''}>未开票</option>
@@ -473,6 +495,29 @@ function renderDocForm(key) {
       <button class="btn" onclick="saveDoc('${key}',false)">存为草稿</button>
       <button class="btn primary" onclick="saveDoc('${key}',true)">提交审批</button>`
   });
+  if (key === 'in') refreshInboundCompare();
+}
+
+/** 客户来源切换：选「手动填写」时展开输入框 */
+function changeDocSource(value, key) {
+  Draft.data.source = value;
+  if (value !== '手动填写') Draft.data.source_text = '';
+  renderDocForm(key);
+}
+
+/** 入库单比价：把每个物料的最低价供应商提示到单价下方 */
+async function refreshInboundCompare() {
+  const ids = [...new Set(Draft.data.items.map(i => Number(i.material_id)).filter(Boolean))];
+  if (!ids.length) return;
+  try {
+    const d = await api('/supplier-prices/compare?material_ids=' + ids.join(','));
+    document.querySelectorAll('.cell-best').forEach(el => {
+      const best = d.map[Number(el.dataset.mid)];
+      el.innerHTML = best
+        ? `最低 ${money(best.price)} · ${esc(best.supplier_name)}`
+        : '未维护供应商价格';
+    });
+  } catch { /* 没有价格权限或接口失败时静默 */ }
 }
 
 /** 物料可用库存的可读文本 */
@@ -886,6 +931,7 @@ async function saveDoc(key, submit) {
     contract_sn: d.contract_sn, salesperson_id: d.salesperson_id || App.user.id,
     invoice_status: d.invoice_status, carrier: d.carrier, receiver: d.receiver,
     receiver_phone: d.receiver_phone, receiver_addr: d.receiver_addr, remark: d.remark,
+    source: key === 'out' ? (d.source === '手动填写' ? (d.source_text || '手动填写') : (d.source || '')) : '',
     submit,
     items: d.items.map(i => {
       const m = Draft.materials.find(x => x.id === Number(i.material_id)) || {};
@@ -971,6 +1017,7 @@ async function openDocDetail(key, id) {
           <div><div class="hint">日期</div><div class="num">${esc(d.doc_date)}</div></div>
           <div><div class="hint">仓库</div><div>${esc(d.warehouse_name)}</div></div>
           <div><div class="hint">合同号</div><div class="mono">${esc(d.contract_sn || '—')}</div></div>
+          ${key === 'out' && d.source ? `<div><div class="hint">客户来源</div><div>${esc(d.source)}</div></div>` : ''}
           <div><div class="hint">制单人</div><div>${esc(d.creator_name)}</div></div>
           ${d.auditor_name ? `<div><div class="hint">审核人</div><div>${esc(d.auditor_name)}</div></div>` : ''}
           ${d.carrier ? `<div><div class="hint">承运人</div><div>${esc(d.carrier)}</div></div>` : ''}

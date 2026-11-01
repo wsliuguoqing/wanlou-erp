@@ -16,6 +16,11 @@ require('./routes/docs');
 require('./routes/inventory-reports');
 require('./routes/checks');
 require('./routes/exports');
+// 2026-11 新增：报价单、合同（含电子签章）、供应商价格表、补货计划
+require('./routes/quotes');
+require('./routes/contracts');
+require('./routes/prices');
+require('./routes/replenish');
 
 const PORT = Number(process.env.PORT) || 3000;
 const server = createServer();

@@ -11,7 +11,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const WEB = path.join(__dirname, '..', 'src', 'web');
-const FILES = ['core.js', 'pages-docs.js', 'pages-base.js', 'pages-reports.js', 'pages-trend.js', 'pages-admin.js'];
+const FILES = ['core.js', 'pages-docs.js', 'pages-base.js', 'pages-reports.js', 'pages-trend.js',
+  'pages-quote.js', 'pages-contract.js', 'pages-price.js', 'pages-replenish.js', 'pages-admin.js'];
 
 const fakeEl = () => ({
   innerHTML: '', value: '', textContent: '', style: {}, classList: { add() {}, remove() {}, toggle() {} },
@@ -53,7 +54,10 @@ const ALL_PERMS = [
   'check.view','check.create','check.audit','check.void',
   'report.carryover','report.summary','report.profit','ar.view','ap.view',
   'payment.receive','payment.pay','cost.view','user.manage','log.view',
-  'setting.manage','backup.manage','migration.manage'
+  'setting.manage','backup.manage','migration.manage',
+  'quote.view','quote.create','quote.edit','quote.delete','quote.export',
+  'contract.view','contract.create','contract.edit','contract.sign','contract.export',
+  'price.view','price.manage','replenish.view'
 ];
 
 const EXPORTS = {
@@ -62,6 +66,10 @@ const EXPORTS = {
   'pages-base.js': ['BaseState'],
   'pages-reports.js': ['RepState'],
   'pages-trend.js': ['TrendState'],
+  'pages-quote.js': ['QuoteState'],
+  'pages-contract.js': ['ContractState'],
+  'pages-price.js': ['PriceState'],
+  'pages-replenish.js': ['ReplenishState'],
   'pages-admin.js': ['AdminState']
 };
 

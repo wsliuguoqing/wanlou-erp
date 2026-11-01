@@ -99,7 +99,7 @@ function docSheet({ doc, conf, partner, items, warehouse, creator, auditor, sale
     rows.push([{ v: '发货地址、收货人信息：', s: S.text }]);
     rows.push([{ v: [doc.receiver_addr, doc.receiver, doc.receiver_phone].filter(Boolean).join(' ') || partner.address || '', s: S.text }]);
     rows.push([...kv('物流公司：', doc.carrier || '')]);
-    rows.push([...kv('其他信息：', doc.remark || '')]);
+    rows.push([...kv('其他信息：', [doc.remark, doc.source ? `客户来源：${doc.source}` : ''].filter(Boolean).join('　'))]);
   } else {
     rows.push([...kv(`${conf.label}编号：`, doc.sn)]);
     rows.push([...kv('供应商名称：', partner.name || '')]);

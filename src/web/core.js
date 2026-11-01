@@ -146,7 +146,13 @@ const MENU = [
     { key: 'out', label: '出库单', perm: 'outbound.view' },
     { key: 'in', label: '入库单', perm: 'inbound.view' },
     { key: 'sret', label: '销售退货', perm: 'sret.view' },
-    { key: 'pret', label: '采购退货', perm: 'pret.view' }
+    { key: 'pret', label: '采购退货', perm: 'pret.view' },
+    { key: 'quotes', label: '报价单', perm: 'quote.view' },
+    { key: 'contracts', label: '合同', perm: 'contract.view' }
+  ]},
+  { group: '采购', items: [
+    { key: 'prices', label: '供应商价格表', perm: 'price.view' },
+    { key: 'replenish', label: '补货计划', perm: 'replenish.view' }
   ]},
   { group: '基础资料', items: [
     { key: 'customers', label: '客户管理', perm: 'customer.view' },
@@ -351,6 +357,8 @@ async function loadMe() {
   const d = await api('/auth/me');
   App.user = d.user;
   App.perms = new Set(d.permissions);
+  // 公司信息用于报价单、合同打印抬头
+  try { App.settings = (await api('/settings')).settings || {}; } catch { App.settings = App.settings || {}; }
 }
 
 async function logout(silent) {
@@ -468,4 +476,93 @@ function payTag(s) {
   if (s === 'paid') return '<span class="tag ok">已结清</span>';
   if (s === 'partial') return '<span class="tag wait">部分结清</span>';
   return '<span class="tag mute">未结清</span>';
+}
+
+/* ---------------- 下载接口返回的文件 ---------------- */
+/** 带登录态的下载：path 以 / 开头，例如 /quotes/12/export */
+async function downloadApi(path, fallbackName = 'download.xlsx') {
+  try {
+    const res = await fetch('/api' + path, {
+      headers: App.token ? { Authorization: 'Bearer ' + App.token } : {}
+    });
+    if (res.status === 401) { logout(true); throw new Error('登录已过期，请重新登录'); }
+    if (!res.ok) {
+      let msg = '下载失败';
+      try { msg = (await res.json()).message || msg; } catch { /* 非 JSON */ }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const cd = res.headers.get('Content-Disposition') || '';
+    const name = decodeURIComponent((cd.match(/filename\*=UTF-8''([^;]+)/i) || [])[1] || '') || fallbackName;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 200);
+    return true;
+  } catch (e) { toast(e.message, 'err'); return false; }
+}
+
+/* ---------------- A4 打印 ---------------- */
+/** 报价单 / 合同 / 单据的 A4 样式，预览和打印共用 */
+const A4_CSS = `
+  @page { size: A4; margin: 14mm 12mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Songti SC", "SimSun", 宋体, serif; font-size: 12px; color: #111; margin: 0; background: #fff; }
+  .a4 { width: 186mm; margin: 0 auto; padding: 4mm 0; }
+  .a4 h1 { font-size: 17px; text-align: center; margin: 0 0 2px; letter-spacing: 1px; }
+  .a4 h2 { font-size: 20px; text-align: center; margin: 0 0 10px; letter-spacing: 6px; font-weight: 700; }
+  .a4 .sub { text-align: center; color: #555; font-size: 11px; margin-bottom: 10px; }
+  .a4 .meta { display: flex; justify-content: space-between; font-size: 11.5px; margin: 6px 0; }
+  .a4 .info { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+  .a4 .info td { border: none; padding: 2px 0; font-size: 11.5px; vertical-align: top; }
+  .a4 .info td.k { width: 68px; color: #333; }
+  .a4 table.grid { width: 100%; border-collapse: collapse; margin-top: 4px; }
+  .a4 table.grid th, .a4 table.grid td { border: 1px solid #444; padding: 4px 6px; font-size: 11px; }
+  .a4 table.grid th { background: #f1f3f2; font-weight: 600; text-align: center; }
+  .a4 table.grid td.c { text-align: center; }
+  .a4 table.grid td.r { text-align: right; }
+  .a4 .totals { margin-top: 6px; text-align: right; font-size: 12px; line-height: 1.9; }
+  .a4 .totals b { font-size: 13px; }
+  .a4 .words { text-align: left; font-size: 11.5px; margin-top: 2px; }
+  .a4 .terms { margin-top: 10px; font-size: 11px; line-height: 1.85; color: #222; }
+  .a4 .terms p { margin: 0 0 2px; }
+  .a4 .sign { margin-top: 22px; display: flex; justify-content: space-between; font-size: 11.5px; }
+  .a4 .sign div { width: 46%; line-height: 2; }
+  .a4 .seal { display: inline-block; border: 1.5px solid #c0392b; color: #c0392b; border-radius: 50%;
+    width: 96px; height: 96px; text-align: center; font-size: 10px; line-height: 1.25; padding-top: 20px;
+    transform: rotate(-12deg); margin: 6px 0 0 10px; vertical-align: middle; }
+  .a4 .seal b { display: block; font-size: 11px; letter-spacing: 1px; }
+  .a4 .muted { color: #666; }
+  .a4 table.sign-table { width: 100%; border-collapse: collapse; margin-top: 26px; }
+  .a4 table.sign-table td { border: none; padding: 4px 0; font-size: 11.5px; width: 50%; vertical-align: bottom; }
+`;
+
+/** 把一段 HTML 直接打印（用隐藏 iframe，不弹新窗口，避免被拦截） */
+function printHtml(bodyHtml, title) {
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('style', 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;');
+  iframe.title = title || '打印';
+  document.body.appendChild(iframe);
+  const doc = iframe.contentWindow.document;
+  doc.open();
+  doc.write(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>${esc(title || '打印')}</title>
+    <style>${A4_CSS}</style></head><body>${bodyHtml}</body></html>`);
+  doc.close();
+  const fire = () => {
+    try { iframe.contentWindow.focus(); iframe.contentWindow.print(); } catch (e) { toast('浏览器阻止了打印，请用预览窗口的打印按钮', 'err'); }
+  };
+  setTimeout(fire, 350);
+  setTimeout(() => iframe.remove(), 60000);
+}
+
+/** 在弹窗里预览 A4 内容（缩放显示，不打印） */
+function previewA4(title, bodyHtml, extraFooter = '') {
+  openDialog({
+    title,
+    size: 'lg',
+    body: `<div class="a4-preview"><style>${A4_CSS}</style><div class="a4">${bodyHtml}</div></div>`,
+    footer: `<button class="btn" onclick="closeDialog()">关闭</button>${extraFooter}
+      <button class="btn primary" onclick="printHtml(document.querySelector('.a4-preview .a4').outerHTML, '${esc(title)}')">打印 A4</button>`
+  });
 }
