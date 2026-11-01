@@ -503,6 +503,47 @@ async function downloadApi(path, fallbackName = 'download.xlsx') {
   } catch (e) { toast(e.message, 'err'); return false; }
 }
 
+/* ---------------- 导出 PDF ---------------- */
+/**
+ * 把 A4 排好版的 HTML 交给服务端渲染成 PDF 下载
+ * 版式与「预览 / 打印」完全一致（同一份模板），发给客户不会被改格式
+ * @param {string} bodyHtml A4 内容（不含 <style>，样式由服务端套用）
+ * @param {string} filename 下载文件名，例如 报价单_BJ20261101001.pdf
+ */
+async function downloadPdf(bodyHtml, filename = '导出.pdf') {
+  const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<title>${esc(filename)}</title><style>${A4_CSS}</style></head><body>${a4Wrap(bodyHtml)}</body></html>`;
+  toast('正在生成 PDF，请稍等…');
+  try {
+    const res = await fetch('/api/print/pdf', {
+      method: 'POST',
+      headers: Object.assign(
+        { 'Content-Type': 'application/json' },
+        App.token ? { Authorization: 'Bearer ' + App.token } : {}
+      ),
+      body: JSON.stringify({ html, filename })
+    });
+    if (res.status === 401) { logout(true); throw new Error('登录已过期，请重新登录'); }
+    if (!res.ok) {
+      let msg = 'PDF 生成失败';
+      try { msg = (await res.json()).message || msg; } catch { /* 非 JSON */ }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename.endsWith('.pdf') ? filename : filename + '.pdf';
+    a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 200);
+    toast('PDF 已生成，可在下载文件夹查看', 'ok');
+    return true;
+  } catch (e) {
+    toast(e.message + '，可改用「打印」后另存为 PDF', 'err');
+    return false;
+  }
+}
+
 /* ---------------- A4 打印 ---------------- */
 /** 报价单 / 合同 / 单据的 A4 样式，预览和打印共用 */
 const A4_CSS = `
@@ -564,6 +605,14 @@ const A4_CSS = `
 const LOGO_SRC = '/logo.png';
 
 /** 把一段 HTML 直接打印（用隐藏 iframe，不弹新窗口，避免被拦截） */
+/** 统一套上 .a4 容器：A4_CSS 的规则全部挂在这个类下面，漏了就会错版 */
+const A4_OPEN = '<div class="a4">';
+const A4_CLOSE = '</div>';
+function a4Wrap(bodyHtml) {
+  const s = String(bodyHtml || '').trim();
+  return s.startsWith(A4_OPEN) ? s : A4_OPEN + s + A4_CLOSE;
+}
+
 function printHtml(bodyHtml, title) {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('style', 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;');
@@ -572,7 +621,7 @@ function printHtml(bodyHtml, title) {
   const doc = iframe.contentWindow.document;
   // 打印 iframe 是 about:blank，没有站点根，图片相对路径加载不到，统一换成绝对地址
   const origin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
-  const html = String(bodyHtml).replace(/src="\/([^"]*)"/g, (m, p) => `src="${origin}/${p}"`);
+  const html = a4Wrap(String(bodyHtml).replace(/src="\/([^"]*)"/g, (m, p) => `src="${origin}/${p}"`));
   doc.open();
   doc.write(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>${esc(title || '打印')}</title>
     <style>${A4_CSS}</style></head><body>${html}</body></html>`);

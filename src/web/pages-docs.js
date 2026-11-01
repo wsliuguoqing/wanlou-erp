@@ -640,8 +640,17 @@ function formatItemQuantity(it, key) {
   return `${qty(parts.whole)} ${esc(it.unit)} + ${qty(parts.loose)} ${esc(it.sub_unit)}`;
 }
 
-function formatItemPrice(it, key) {
-  const isPurchase = key === 'in' || key === 'pret';
+/**
+ * A4 打印用的数量：表格里「单位」单独占一列，普通物料只写数字避免重复；
+ * 整进零出的物料仍保留「1 卷 + 50 米」，否则看不出零头
+ */
+function printItemQuantity(it, key) {
+  const m = { type: it.material_type, sub_unit: it.sub_unit, base_width: it.base_width, unit: it.unit };
+  if (!isSplitPack(m)) return qty(it.qty);
+  return formatItemQuantity(it, key);
+}
+
+function formatItemPrice(it, key) {  const isPurchase = key === 'in' || key === 'pret';
   const isPackSplit = isSplitPack({ type: it.material_type, sub_unit: it.sub_unit });
   const unit = isPackSplit
     ? ((key === 'in' || key === 'pret') && it.price_basis === 'sub'
@@ -973,7 +982,7 @@ function outDocA4(d) {
     <td class="mono">${esc(it.material_code || '')}</td>
     <td>${materialModelSpec(it)}</td>
     <td class="c">${esc(it.unit || '')}</td>
-    <td class="r">${formatItemQuantity(it, 'out')}</td>
+    <td class="r">${printItemQuantity(it, 'out')}</td>
     <td class="r">${money(it.price)}</td>
     <td class="r">${money(it.amount)}</td>
     <td>${esc(it.remark || '')}</td>
@@ -1012,7 +1021,7 @@ function outDocA4(d) {
       </tr>
     </table>
     <table class="grid">
-      <thead><tr><th style="width:30px">序号</th><th>产品名称</th><th style="width:78px">物料编号</th>
+      <thead><tr><th style="width:38px">序号</th><th>产品名称</th><th style="width:78px">物料编号</th>
         <th style="width:112px">规格型号</th><th style="width:40px">单位</th><th style="width:62px">数量</th>
         <th style="width:62px">单价</th><th style="width:76px">金额</th><th style="width:84px">备注</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -1034,7 +1043,8 @@ function outDocA4(d) {
 async function previewOutDoc(id) {
   try {
     const d = await api('/docs/' + id);
-    previewA4(`出库单 ${d.sn} 预览`, outDocA4(d));
+    previewA4(`出库单 ${d.sn} 预览`, outDocA4(d),
+      `<button class="btn" onclick="pdfOutDoc(${d.id})">导出 PDF</button>`);
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -1042,6 +1052,14 @@ async function printOutDoc(id) {
   try {
     const d = await api('/docs/' + id);
     printHtml(outDocA4(d), `出库单 ${d.sn}`);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/** 导出 PDF：与「预览出库单」同一份模板，发给客户/仓库看到的就是这个样子 */
+async function pdfOutDoc(id) {
+  try {
+    const d = await api('/docs/' + id);
+    await downloadPdf(outDocA4(d), `出库单_${d.sn}.pdf`);
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -1073,8 +1091,9 @@ async function openDocDetail(key, id) {
     if (key === 'out' || key === 'sret') {
       actions.push(`<button class="btn" onclick="exportDoc('${key}',${d.id},'delivery')">导出送货单</button>`);
     }
-    // 出库单：A4 版式预览与打印（抬头带公司 logo）
+    // 出库单：A4 版式预览、打印、导出 PDF（抬头带公司 logo）
     if (key === 'out') {
+      actions.push(`<button class="btn primary" onclick="pdfOutDoc(${d.id})">导出 PDF</button>`);
       actions.push(`<button class="btn" onclick="previewOutDoc(${d.id})">预览出库单</button>`);
       actions.push(`<button class="btn" onclick="printOutDoc(${d.id})">打印出库单</button>`);
     }

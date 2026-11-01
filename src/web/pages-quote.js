@@ -360,6 +360,7 @@ async function openQuoteDetail(id) {
       actions.push(`<button class="btn" onclick="closeDialog();openQuoteForm(${q.id})">编辑</button>`);
     }
     if (can('quote.export')) {
+      actions.push(`<button class="btn primary" onclick="pdfQuote(${q.id})">导出 PDF</button>`);
       actions.push(`<button class="btn" onclick="downloadApi('/quotes/${q.id}/export','报价单_${esc(q.sn)}.xlsx')">导出 Excel</button>`);
     }
     actions.push(`<button class="btn" onclick="previewQuote(${q.id})">预览 A4</button>`);
@@ -450,7 +451,7 @@ function quoteA4(q) {
       </tr>
     </table>
     <table class="grid">
-      <thead><tr><th style="width:30px">序号</th><th>产品名称</th><th style="width:112px">型号及规格</th>
+      <thead><tr><th style="width:38px">序号</th><th>产品名称</th><th style="width:112px">型号及规格</th>
         <th style="width:40px">单位</th><th style="width:48px">数量</th>
         <th style="width:68px">单价（RMB）</th><th style="width:80px">合价（RMB）</th><th style="width:84px">备注</th></tr></thead>
       <tbody>${items}</tbody>
@@ -479,7 +480,16 @@ async function previewQuote(id) {
   try {
     const q = await api('/quotes/' + id);
     previewA4(`报价单 ${q.sn} 预览`, quoteA4(q),
-      `<button class="btn" onclick="downloadApi('/quotes/${q.id}/export','报价单_${esc(q.sn)}.xlsx')">导出 Excel</button>`);
+      `<button class="btn" onclick="pdfQuote(${q.id})">导出 PDF</button>
+       <button class="btn" onclick="downloadApi('/quotes/${q.id}/export','报价单_${esc(q.sn)}.xlsx')">导出 Excel</button>`);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/** 导出 PDF：直接用预览那份模板，发给客户看到的就是这个样子 */
+async function pdfQuote(id) {
+  try {
+    const q = await api('/quotes/' + id);
+    await downloadPdf(quoteA4(q), `报价单_${q.sn}.pdf`);
   } catch (e) { toast(e.message, 'err'); }
 }
 

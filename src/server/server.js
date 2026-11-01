@@ -21,6 +21,7 @@ require('./routes/quotes');
 require('./routes/contracts');
 require('./routes/prices');
 require('./routes/replenish');
+require('./routes/print');
 
 const PORT = Number(process.env.PORT) || 3000;
 const server = createServer();

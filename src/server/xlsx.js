@@ -102,17 +102,37 @@ function colName(n) { // 1 -> A
   return s;
 }
 
-const S = { text: 3, num: 4, int: 5, head: 2, title: 1, sub: 6, total: 7 };
+const S = {
+  text: 3, num: 4, int: 5, head: 2, title: 1, sub: 6, total: 7,
+  // 打印版式（报价单等对外的单据）专用
+  big: 8,        // 18 号加粗居中，单据标题
+  plain: 9,      // 无边框，左对齐，自动换行
+  plainR: 10,    // 无边框，右对齐
+  note: 11,      // 10 号灰字，说明文字
+  sumLbl: 12,    // 无边框，加粗右对齐，合计的标签
+  sumVal: 13,    // 无边框，加粗，带千分位金额
+  plainC: 14,    // 无边框，居中
+  plainB: 15,    // 无边框，加粗
+  money: 16,     // 带边框，千分位金额
+  moneyBold: 17, // 无边框，加粗，千分位金额
+  textC: 18      // 带边框，居中
+};
 
 const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="1"><numFmt numFmtId="176" formatCode="0.00"/></numFmts>
-<fonts count="5">
+<numFmts count="2">
+  <numFmt numFmtId="176" formatCode="0.00"/>
+  <numFmt numFmtId="177" formatCode="#,##0.00"/>
+</numFmts>
+<fonts count="8">
   <font><sz val="11"/><name val="宋体"/></font>
   <font><b/><sz val="16"/><name val="宋体"/></font>
   <font><b/><sz val="11"/><name val="宋体"/></font>
   <font><sz val="11"/><color rgb="FF555555"/><name val="宋体"/></font>
   <font><sz val="11"/><color rgb="FF666666"/><name val="宋体"/></font>
+  <font><b/><sz val="18"/><name val="宋体"/></font>
+  <font><sz val="10"/><color rgb="FF444444"/><name val="宋体"/></font>
+  <font><b/><sz val="12"/><name val="宋体"/></font>
 </fonts>
 <fills count="3">
   <fill><patternFill patternType="none"/></fill>
@@ -130,7 +150,7 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   </border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="8">
+<cellXfs count="19">
   <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
   <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
   <xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
@@ -139,6 +159,17 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
   <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
   <xf numFmtId="176" fontId="2" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  <xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+  <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  <xf numFmtId="0" fontId="6" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+  <xf numFmtId="0" fontId="7" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  <xf numFmtId="177" fontId="7" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+  <xf numFmtId="177" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  <xf numFmtId="177" fontId="7" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -197,12 +228,41 @@ function buildSheet(sh) {
         `<mergeCell ref="${colName(m.s.c + 1)}${m.s.r + 1}:${colName(m.e.c + 1)}${m.e.r + 1}"/>`).join('')}</mergeCells>`
     : '';
 
+  // 打印设置：只在对外的单据里用，普通导出不传就不会输出这些节点
+  const sheetPr = (sh.page && sh.page.fitToWidth) ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : '';
+  const formatPr = sh.defaultRowHeight ? `<sheetFormatPr defaultRowHeight="${sh.defaultRowHeight}"/>` : '';
+  const printOpts = [];
+  if (sh.printOptions) {
+    const po = sh.printOptions;
+    printOpts.push(`<printOptions${po.horizontalCentered ? ' horizontalCentered="1"' : ''}${po.verticalCentered ? ' verticalCentered="1"' : ''}/>`);
+  }
+  const mg = sh.margins || { left: 0.5, right: 0.5, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 };
+  printOpts.push(`<pageMargins left="${mg.left}" right="${mg.right}" top="${mg.top}" bottom="${mg.bottom}" header="${mg.header}" footer="${mg.footer}"/>`);
+  if (sh.page) {
+    const p = sh.page;
+    printOpts.push(`<pageSetup paperSize="${p.paperSize || 9}" orientation="${p.orientation || 'portrait'}"` +
+      (p.fitToWidth ? ` fitToWidth="${p.fitToWidth}"` : '') +
+      (p.fitToHeight !== undefined ? ` fitToHeight="${p.fitToHeight}"` : '') +
+      (p.scale ? ` scale="${p.scale}"` : '') + ' horizontalDpi="0" verticalDpi="0"/>');
+  }
+  if (sh.header || sh.footer) {
+    const h = sh.header || {};
+    const f = sh.footer || {};
+    // &L/&C/&R 是 Excel 的左中右对齐码，本身也要按 XML 转义成 &amp;L 等，否则文件打不开
+    const head = (h.left || h.center || h.right)
+      ? `<oddHeader>${h.left ? `&amp;L${escXml(h.left)}` : ''}${h.center ? `&amp;C${escXml(h.center)}` : ''}${h.right ? `&amp;R${escXml(h.right)}` : ''}</oddHeader>`
+      : '';
+    const foot = (f.left || f.center || f.right)
+      ? `<oddFooter>${f.left ? `&amp;L${escXml(f.left)}` : ''}${f.center ? `&amp;C${escXml(f.center)}` : ''}${f.right ? `&amp;R${escXml(f.right)}` : ''}</oddFooter>`
+      : '';
+    printOpts.push(`<headerFooter>${head}${foot}</headerFooter>`);
+  }
+
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<cols>${cols}</cols>
+${sheetPr}${formatPr}<cols>${cols}</cols>
 <sheetData>${lines.join('')}</sheetData>
-${merges}
-<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>
+${merges}${printOpts.join('')}
 </worksheet>`;
 }
 
@@ -227,9 +287,15 @@ ${overrides}
 function workbook(sheets) {
   const list = sheets.map((s, i) =>
     `<sheet name="${escXml(s.name || 'Sheet' + (i + 1))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('');
+  // 打印时每页重复的表头行（printTitles: '9:9' 表示第 9 行）
+  const names = sheets.map((s, i) => {
+    if (!s.printTitles) return '';
+    const [from, to] = String(s.printTitles).split(':');
+    return `<definedName name="_xlnm.Print_Titles" localSheetId="${i}">'${escXml(s.name || 'Sheet' + (i + 1))}'!$${from}:$${to || from}</definedName>`;
+  }).join('');
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets>${list}</sheets>
+<sheets>${list}</sheets>${names ? `<definedNames>${names}</definedNames>` : ''}
 </workbook>`;
 }
 

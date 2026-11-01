@@ -326,7 +326,7 @@ route('POST', '/api/quotes/import', async (ctx) => {
   return { ...result, sn: db.prepare('SELECT sn FROM quotes WHERE id=?').get(result.id).sn, imported: rows.length };
 });
 
-/* ==================== 导出 Excel ==================== */
+/* ==================== 导出 Excel（可直接打印） ==================== */
 route('GET', '/api/quotes/:id/export', async (ctx) => {
   ctx.need('quote.export');
   const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(Number(ctx.params.id));
@@ -334,63 +334,125 @@ route('GET', '/api/quotes/:id/export', async (ctx) => {
   if (!canSee(ctx, q)) forbidden('只能导出自己的报价单');
   const items = quoteItems(q.id);
   const customer = customerOf(q.customer_id) || {};
-  const buf = quoteSheet({ quote: q, items, customer, salesperson: userName(q.salesperson_id) });
+  const buf = quoteSheet({
+    quote: q, items, customer,
+    salesperson: userName(q.salesperson_id),
+    salespersonPhone: userPhone(q.salesperson_id),
+    company: {
+      name: setting('company_name', '河南万楼商贸有限公司'),
+      address: setting('company_address', ''),
+      phone: setting('company_phone', '')
+    }
+  });
   return sendFile(ctx, buf, `报价单_${q.sn}.xlsx`, XLSX_MIME);
 });
 
-function quoteSheet({ quote, items, customer, salesperson }) {
-  const company = setting('company_name', '河南万楼商贸有限公司');
+/**
+ * 报价单 Excel
+ * 按公司纸质模板排版：抬头居中、收发件左右分栏、明细带框、合计与说明在下，
+ * 并预设 A4 一页宽、横向居中、表头每页重复、页脚页码 —— 打开按 Ctrl+P 就能打印，
+ * 不用再手工调列宽、缩放和打印区域。
+ */
+function quoteSheet({ quote, items, customer, salesperson, salespersonPhone, company = {} }) {
+  const coName = company.name || '河南万楼商贸有限公司';
+  const coAddr = company.address || '';
   const rows = [];
-  rows.push([{ v: `${company}  报价单`, s: S.title }]);
-  rows.push([]);
-  const kv = (k, v) => [{ v: k, s: S.text }, { v: v || '', s: S.text }];
-  rows.push([...kv('报价单号：', quote.sn), { v: '报价日期：', s: S.text }, { v: quote.quote_date, s: S.text }]);
-  rows.push([...kv('客户名称：', customer.name || ''), { v: '有效期：', s: S.text }, { v: `${quote.valid_days || 30} 天`, s: S.text }]);
-  rows.push([...kv('联系人：', quote.contact || customer.contact || ''), { v: '电话：', s: S.text }, { v: quote.phone || customer.phone || '', s: S.text }]);
-  rows.push([...kv('地址：', quote.address || customer.address || ''), { v: '报价人：', s: S.text }, { v: salesperson, s: S.text }]);
-  rows.push([]);
-  rows.push(['序号', '物料名称', '型号 / 规格', '数量', '单位', '单价', '金额', '备注'].map(h => ({ v: h, s: S.head })));
+  const merges = [];
+  const span = (r, c1, c2) => merges.push({ s: { r, c: c1 }, e: { r, c: c2 } });
+  const blank = (h) => { const r = [{ v: '', s: S.plain }]; r._h = h; rows.push(r); };
+  /** 左右两栏的一行（标签 + 内容），用于收发件信息 */
+  const pair = (left, right) => {
+    const row = [
+      { v: left, s: S.plain }, { v: '', s: S.plain }, { v: '', s: S.plain }, { v: '', s: S.plain },
+      { v: right, s: S.plain }, { v: '', s: S.plain }, { v: '', s: S.plain }, { v: '', s: S.plain }
+    ];
+    row._h = 20;
+    rows.push(row);
+    span(rows.length - 1, 0, 3);
+    span(rows.length - 1, 4, 7);
+  };
+
+  // 抬头
+  rows.push(Object.assign([{ v: coName, s: S.title }], { _h: 30 }));
+  span(0, 0, 7);
+  rows.push(Object.assign([{ v: '报 价 单', s: S.big }], { _h: 34 }));
+  span(1, 0, 7);
+  blank(8);
+
+  // 收发件信息
+  pair(`收件单位：${customer.name || ''}`, `发件单位：${coName}`);
+  pair(`收 件 人：${quote.contact || customer.contact || ''}`, `发 件 人：${salesperson || ''}`);
+  pair(`电　　话：${quote.phone || customer.phone || ''}`, `电　　话：${salespersonPhone || company.phone || ''}`);
+  pair(`日　　期：${quote.quote_date}`, `报价单号：${quote.sn}`);
+  blank(6);
+
+  // 明细表头（打印时每页重复这一行）
+  const head = ['序号', '产品名称', '型号及规格', '单位', '数量', '单价（RMB）', '合价（RMB）', '备注']
+    .map(h => ({ v: h, s: S.head }));
+  head._h = 28;
+  rows.push(head);
+  const headRow = rows.length;
 
   let sum = 0;
   items.forEach((it, i) => {
     sum += Number(it.amount) || 0;
-    rows.push([
-      { v: i + 1, s: S.int },
+    const row = [
+      { v: i + 1, s: S.textC },
       { v: it.name || '', s: S.text },
       { v: [it.model, it.spec].filter(Boolean).join(' · '), s: S.text },
+      { v: it.unit || '', s: S.textC },
       { v: Number(it.qty) || 0, s: S.int },
-      { v: it.unit || '', s: S.text },
-      { v: Number(it.price) || 0, s: S.num },
-      { v: Number(it.amount) || 0, s: S.num },
+      { v: Number(it.price) || 0, s: S.money },
+      { v: Number(it.amount) || 0, s: S.money },
       { v: it.remark || '', s: S.text }
-    ]);
+    ];
+    row._h = 22;
+    rows.push(row);
   });
-  rows.push([{ v: '合计：', s: S.total }, { s: S.total }, { s: S.total }, { s: S.total }, { s: S.total }, { s: S.total },
-    { v: round2(sum), s: S.total }, { s: S.total }]);
-  if (Number(quote.discount) > 0) {
-    rows.push([{ v: '优惠：', s: S.text }, { s: S.text }, { s: S.text }, { s: S.text }, { s: S.text }, { s: S.text },
-      { v: -round2(quote.discount), s: S.num }, { s: S.text }]);
-  }
-  rows.push([{ v: '应收合计：', s: S.total }, { s: S.total }, { s: S.total }, { s: S.total }, { s: S.total }, { s: S.total },
-    { v: round2(quote.total_amount), s: S.total }, { s: S.total }]);
-  rows.push([]);
-  if (quote.remark) rows.push([{ v: `备注：${quote.remark}`, s: S.text }]);
-  rows.push([{ v: '1. 本报价为含税价，报价有效期内有效。', s: S.text }]);
-  rows.push([{ v: '2. 交货期与付款方式以双方确认的合同为准。', s: S.text }]);
-  rows.push([]);
-  rows.push([{ v: '报价人签字：', s: S.text }, { v: '', s: S.text }, { v: '客户确认（签字盖章）：', s: S.text }]);
+
+  // 合计（右对齐，金额落在「合价」那一列下面）
+  const total = (label, val) => {
+    const row = [
+      { v: label, s: S.sumLbl }, { v: '', s: S.sumLbl }, { v: '', s: S.sumLbl },
+      { v: '', s: S.sumLbl }, { v: '', s: S.sumLbl }, { v: '', s: S.sumLbl },
+      { v: val, s: S.moneyBold }, { v: '', s: S.sumLbl }
+    ];
+    row._h = 22;
+    rows.push(row);
+    span(rows.length - 1, 0, 5);
+  };
+  total('明细合计：', round2(sum));
+  if (Number(quote.discount) > 0) total('优惠：', -round2(quote.discount));
+  total('应收合计：', round2(quote.total_amount));
+
+  rows.push(Object.assign([{ v: `金额大写：${amountInWords(quote.total_amount)}`, s: S.plain }], { _h: 22 }));
+  span(rows.length - 1, 0, 7);
+
+  // 说明（与原模板一致）
+  const note = (text) => { const r = [{ v: text, s: S.note }]; r._h = 18; rows.push(r); };
+  note(`报价有效期：${quote.valid_days || 30} 天（自报价之日起算）`);
+  note('交货周期：');
+  note('3M 一系列产品都有，需要其它的型号请来电咨询');
+  note('祝：合作愉快！');
+  if (coAddr) note(`地址：${coAddr}`);
+  note('备注：以上价格只供参考，超过一周请重新询价');
+  if (quote.remark) note(`备注：${quote.remark}`);
+
+  // 签字栏
+  blank(18);
+  pair('报价人签字：', '客户确认（签字盖章）：');
+  pair(`日期：${quote.quote_date}`, '日期：');
 
   return buildXlsx([{
     name: '报价单',
-    cols: [6, 30, 22, 8, 6, 11, 13, 18],
+    cols: [6, 30, 22, 7, 8, 11, 13, 18],
     rows,
-    merges: [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: 7 } },
-      { s: { r: 2, c: 0 }, e: { r: 2, c: 1 } },
-      { s: { r: 3, c: 0 }, e: { r: 3, c: 1 } },
-      { s: { r: 4, c: 0 }, e: { r: 4, c: 1 } },
-      { s: { r: 5, c: 0 }, e: { r: 5, c: 1 } }
-    ]
+    merges,
+    printTitles: `${headRow}:${headRow}`,
+    printOptions: { horizontalCentered: true },
+    margins: { left: 0.55, right: 0.55, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 },
+    page: { paperSize: 9, orientation: 'portrait', fitToWidth: 1, fitToHeight: 0 },
+    footer: { center: '第 &P 页 / 共 &N 页' }
   }]);
 }
 

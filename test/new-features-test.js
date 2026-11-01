@@ -280,6 +280,33 @@ async function loginAs(username, password) {
   const allQuotes = await api('/api/quotes?page=1&size=100');
   assert(allQuotes.list.length >= 3, '超管能看到全部报价单');
 
+  /* ---------- 7.5 导出：Excel 与 PDF ---------- */
+  {
+    const qs = await api('/api/quotes?page=1&size=1');
+    assert(qs.list.length > 0, '有报价单可供导出');
+    const qid = qs.list[0].id;
+
+    const xres = await fetch(`${BASE}/api/quotes/${qid}/export`, { headers: { Authorization: 'Bearer ' + token } });
+    const xbuf = Buffer.from(await xres.arrayBuffer());
+    assert(xres.status === 200 && xbuf.slice(0, 2).toString() === 'PK' && xbuf.length > 2000,
+      '报价单可导出 Excel（' + Math.round(xbuf.length / 1024) + 'KB）');
+
+    const html = '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body><div class="a4"><h1>报价单</h1>'
+      + '<p>中文渲染测试 壹仟贰佰捌拾元整</p></div></body></html>';
+    const pres = await fetch(`${BASE}/api/print/pdf`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ html, filename: '测试.pdf' })
+    });
+    if (pres.status === 400 && /没有找到 Edge 或 Chrome/.test(await pres.clone().text())) {
+      console.log('  - 跳过 PDF 检查：本机未安装 Edge/Chrome');
+    } else {
+      const pbuf = Buffer.from(await pres.arrayBuffer());
+      assert(pres.status === 200 && pbuf.slice(0, 5).toString() === '%PDF-' && pbuf.length > 1000,
+        '可导出 PDF（' + Math.round(pbuf.length / 1024) + 'KB）');
+    }
+  }
+
   /* ---------- 8. 还原测试改动的角色权限 ---------- */
   if (!salesHadSign) {
     const rolesNow = await api('/api/roles');
