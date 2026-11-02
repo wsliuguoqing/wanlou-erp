@@ -61,7 +61,7 @@ const ALL_PERMS = [
 ];
 
 const EXPORTS = {
-  'core.js': ['App', 'PAGES', 'MENU', 'ROLE_NAME'],
+  'core.js': ['App', 'PAGES', 'MENU', 'ROLE_NAME', 'ICONS', 'Nav', 'Palette'],
   'pages-docs.js': ['DOC_CONF', 'DocState'],
   'pages-base.js': ['BaseState'],
   'pages-reports.js': ['RepState'],
@@ -354,6 +354,52 @@ console.log('\n--- 明细表列对齐 ---\n');
   // 审核弹窗同样只在出库类单据显示分切列
   if (!/const hasCutCol = key === 'out' \|\| key === 'sret'/.test(src)) fail('审核弹窗的分切列没有按单据类型判断');
   else pass('审核弹窗只对出库/销售退货显示分切列');
+}
+
+/* 侧栏：图标、搜索别名、指示器、切页方式（这几项坏了菜单就会退化成一条长列表） */
+console.log('\n--- 侧栏结构 ---\n');
+{
+  // 前面「无权限路由回落」那段用受限权限重绘过，这里按超管权限重新拼一次侧栏
+  sandbox.App.user = { id: 1, username: 'admin', name: '超级管理员', role: 'admin' };
+  sandbox.App.perms = new Set(ALL_PERMS);
+  const nav = vm.runInContext('navHTML()', sandbox, { filename: 'nav-html' });
+
+  const ICONS = sandbox.ICONS || {};
+  const missIco = [], missKw = [];
+  for (const g of MENU) {
+    for (const it of g.items) {
+      if (!it.ico || !ICONS[it.ico]) missIco.push(it.key);
+      if (!it.kw) missKw.push(it.key);
+    }
+  }
+  if (missIco.length) fail('菜单项缺图标：' + missIco.join('、'));
+  else pass(`${menuKeys.length} 项菜单都配了图标`);
+  if (missKw.length) fail('菜单项缺搜索别名（拼音/口语叫法搜不到）：' + missKw.join('、'));
+  else pass('菜单项都配了搜索别名，Ctrl+K 能按拼音首字母找');
+
+  for (const t of ['nav-ind', 'nav-recent', 'nav-fade', 'nav-search', 'pal-mask']) {
+    if (t === 'pal-mask') continue;   // 面板是点开才创建，外壳里没有
+    if (lastHtml.includes(t)) pass(`外壳含 ${t}`);
+    else fail(`外壳缺 ${t}`);
+  }
+  const noRender = menuKeys.filter(k => !nav.includes(`data-k="${k}"`));
+  if (noRender.length) fail('菜单项没有渲染出来：' + noRender.join('、'));
+  else pass('每一项菜单都带 data-k，指示器能定位');
+
+  // 切页必须是局部渲染：整页重建会把侧栏滚动位置清零，点下方菜单就"跳回顶部"
+  const coreSrc = fs.readFileSync(path.join(WEB, 'core.js'), 'utf8');
+  if (!/function renderPage\(\)/.test(coreSrc) || !/el\.innerHTML = pageFn\(\)/.test(coreSrc)) {
+    fail('renderPage() 缺失，切页会重建整个外壳');
+  } else if (!/function go\(route\)[\s\S]{0,1200}?renderPage\(\)/.test(coreSrc)) {
+    fail('go() 没有走 renderPage()，菜单滚动位置会丢');
+  } else {
+    pass('go() 只重绘内容区，侧栏滚动与展开状态不受影响');
+  }
+  if (/\.nav-group\{position:static\}/.test(fs.readFileSync(path.join(WEB, 'styles.css'), 'utf8'))) {
+    pass('.nav-group 不做定位，指示器按整列坐标算');
+  } else {
+    fail('.nav-group 若改成 position:relative，offsetTop 会变成组内偏移，指示器错位');
+  }
 }
 
 console.log('\n========== 检查结束 ==========');

@@ -16,10 +16,7 @@
   render();
 })();
 
-// 全局键盘：Esc 关闭弹窗
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeDialog();
-});
+// 全局键盘：Esc 关闭弹窗 / 抽屉 / 搜索面板（统一在 core.js 里按层级处理）
 
 // 全局错误提示
 window.addEventListener('error', (e) => {

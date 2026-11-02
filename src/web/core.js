@@ -133,58 +133,503 @@ function promptDialog({ title, label, value = '', multiline = false, onOk }) {
   };
 }
 
-/* ---------------- 页面切换 ---------------- */
-function go(route) {
-  App.route = route;
-  render();
-  window.scrollTo(0, 0);
+/* ---------------- 图标（线性 1.7 描边，与登录页风格一致） ---------------- */
+const ICONS = {
+  dot: '<circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
+  fold: '<path d="M15 6l-6 6 6 6"/><path d="M20 4.5v15"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  logout: '<path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h9"/>',
+  dashboard: '<rect x="3.2" y="3.2" width="7.2" height="7.2" rx="1.6"/><rect x="13.6" y="3.2" width="7.2" height="7.2" rx="1.6"/><rect x="3.2" y="13.6" width="7.2" height="7.2" rx="1.6"/><rect x="13.6" y="13.6" width="7.2" height="7.2" rx="1.6"/>',
+  out: '<path d="M12 16.2V4"/><path d="M7.6 8.4L12 4l4.4 4.4"/><path d="M4 15v3.4A1.6 1.6 0 005.6 20h12.8a1.6 1.6 0 001.6-1.6V15"/>',
+  in: '<path d="M12 4v12.2"/><path d="M7.6 11.8L12 16.2l4.4-4.4"/><path d="M4 15v3.4A1.6 1.6 0 005.6 20h12.8a1.6 1.6 0 001.6-1.6V15"/>',
+  sret: '<path d="M4 10.4a8.2 8.2 0 1 1 2.7 7"/><path d="M3.6 4.8v5.6h5.6"/>',
+  pret: '<path d="M20 10.4a8.2 8.2 0 1 0-2.7 7"/><path d="M20.4 4.8v5.6h-5.6"/>',
+  quote: '<path d="M14 3.2H7.2A2 2 0 005.2 5.2v13.6a2 2 0 002 2h9.6a2 2 0 002-2V8z"/><path d="M14 3.2v4.8h4.8"/><path d="M9 13h6M9 16.6h4"/>',
+  contract: '<path d="M12.2 20.4H5.4a2 2 0 01-2-2V5.2a2 2 0 012-2h8.2l3.4 3.4v4"/><path d="M16.6 8.2l4 4-6.4 6.4-3.4.8.8-3.4z"/>',
+  price: '<path d="M20.4 11.6l-8.6 8.6a1.6 1.6 0 01-2.2 0L3.4 14V4.6a1.2 1.2 0 011.2-1.2H14l6.4 6.4a1.6 1.6 0 010 1.8z"/><circle cx="8.2" cy="8.2" r="1.4"/>',
+  replenish: '<path d="M4.2 9.4a8 8 0 0113.2-4.6L20 7.2"/><path d="M20 4v4h-4"/><path d="M19.8 14.6a8 8 0 01-13.2 4.6L4 16.8"/><path d="M4 20v-4h4"/>',
+  customer: '<circle cx="9" cy="8.2" r="3.3"/><path d="M3.4 20a5.6 5.6 0 0111.2 0"/><path d="M16 5.4a3.3 3.3 0 010 5.6"/><path d="M17.4 20a5.6 5.6 0 00-1.9-4.2"/>',
+  supplier: '<path d="M3.2 6.4h9.2v9H3.2z"/><path d="M12.4 9.4h3.8l3.4 3.4v2.6h-7.2z"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/>',
+  material: '<path d="M12 3.2l7.6 4.2v9.2L12 20.8l-7.6-4.2V7.4z"/><path d="M4.4 7.4L12 11.6l7.6-4.2M12 11.6v9.2"/>',
+  warehouse: '<path d="M4 20.4V9.2l8-5 8 5v11.2"/><path d="M8.4 20.4v-6h7.2v6"/>',
+  inventory: '<path d="M4 7.6L12 3l8 4.6-8 4.6z"/><path d="M4 12l8 4.6 8-4.6"/><path d="M4 16.4L12 21l8-4.6"/>',
+  logs: '<path d="M3.2 12h3.6L9.6 6l3.6 12 2.6-6h4.8"/>',
+  check: '<rect x="5" y="4.2" width="14" height="16.6" rx="2"/><path d="M9 4.2V3h6v1.2"/><path d="M9 12.4l2.2 2.2 3.8-3.8"/>',
+  carryover: '<path d="M4 7.4h16v13H4z"/><path d="M4 11.6h16"/><path d="M9 3.2v4.2M15 3.2v4.2"/>',
+  summary: '<path d="M3.4 20.4h17.2"/><path d="M6.6 20.4V14M11 20.4V8.2M15.4 20.4v-6.6M19.8 20.4V4"/>',
+  profit: '<path d="M3.4 17l5.8-5.8 3.6 3.6 7.4-7.4"/><path d="M14.8 7.4h5.4V12.8"/>',
+  receivable: '<path d="M3.2 8.6h12.4a2 2 0 012 2v8.2H5.2a2 2 0 01-2-2z"/><path d="M3.2 8.6V6.4a2 2 0 012-2h9.4"/><circle cx="13.6" cy="13.8" r="1.3"/>',
+  payable: '<rect x="3.2" y="6" width="17.6" height="12.8" rx="2"/><path d="M3.2 10.2h17.6"/><path d="M6.8 15h3.4"/>',
+  payment: '<rect x="2.6" y="6.2" width="18.8" height="11.6" rx="2"/><circle cx="12" cy="12" r="2.4"/><path d="M6.2 12h.01M17.8 12h.01"/>',
+  user: '<circle cx="12" cy="8.2" r="3.6"/><path d="M5.2 20a6.8 6.8 0 0113.6 0"/>',
+  role: '<path d="M12 3.2l7 3v5.4c0 4.3-2.9 7.7-7 9.4-4.1-1.7-7-5.1-7-9.4V6.2z"/><path d="M9.4 11.8l1.9 1.9 3.5-3.5"/>',
+  oplog: '<path d="M5.2 4h10.4l3.2 3.2V20H5.2z"/><path d="M8.4 9.2h7.2M8.4 13h7.2M8.4 16.8h4.4"/>',
+  setting: '<circle cx="12" cy="12" r="3"/><path d="M19.2 14.6a1.6 1.6 0 00.3 1.8l.1.1a1.9 1.9 0 11-2.7 2.7l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5v.2a1.9 1.9 0 11-3.8 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a1.9 1.9 0 11-2.7-2.7l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3.2a1.9 1.9 0 110-3.8h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a1.9 1.9 0 112.7-2.7l.1.1a1.6 1.6 0 001.8.3h.1a1.6 1.6 0 001-1.5V3.2a1.9 1.9 0 113.8 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a1.9 1.9 0 112.7 2.7l-.1.1a1.6 1.6 0 00-.3 1.8v.1a1.6 1.6 0 001.5 1h.2a1.9 1.9 0 110 3.8h-.1a1.6 1.6 0 00-1.5 1z"/>',
+  me: '<circle cx="12" cy="12" r="8.8"/><circle cx="12" cy="9.6" r="2.6"/><path d="M6.9 18.2a6 6 0 0110.2 0"/>'
+};
+
+function svg(name, cls) {
+  const body = ICONS[name] || ICONS.dot;
+  return `<svg class="ico ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
-/* ---------------- 渲染外壳 ---------------- */
+/* ---------------- 菜单 ---------------- */
+/* kw 是给人搜的别名：拼音首字母、口语叫法都放进去，搜索面板才找得到 */
 const MENU = [
-  { group: '工作台', items: [{ key: 'dashboard', label: '首页看板' }] },
+  { group: '工作台', items: [
+    { key: 'dashboard', label: '首页看板', ico: 'dashboard', kw: 'shouye sy kb 首页 看板 概览 仪表盘 home' }
+  ]},
   { group: '单据', items: [
-    { key: 'out', label: '出库单', perm: 'outbound.view' },
-    { key: 'in', label: '入库单', perm: 'inbound.view' },
-    { key: 'sret', label: '销售退货', perm: 'sret.view' },
-    { key: 'pret', label: '采购退货', perm: 'pret.view' },
-    { key: 'quotes', label: '报价单', perm: 'quote.view' },
-    { key: 'contracts', label: '合同', perm: 'contract.view' }
+    { key: 'out', label: '出库单', perm: 'outbound.view', ico: 'out', kw: 'chuku ck 发货 开单 销售单 送货' },
+    { key: 'in', label: '入库单', perm: 'inbound.view', ico: 'in', kw: 'ruku rk 进货 采购单 收货 到货' },
+    { key: 'sret', label: '销售退货', perm: 'sret.view', ico: 'sret', kw: 'xiaoshou tuihuo xs th 退库 退回' },
+    { key: 'pret', label: '采购退货', perm: 'pret.view', ico: 'pret', kw: 'caigou tuihuo cg th 退供应商' },
+    { key: 'quotes', label: '报价单', perm: 'quote.view', ico: 'quote', kw: 'baojia bj 报价 询价' },
+    { key: 'contracts', label: '合同', perm: 'contract.view', ico: 'contract', kw: 'hetong ht 签约 盖章' }
   ]},
   { group: '采购', items: [
-    { key: 'prices', label: '供应商价格表', perm: 'price.view' },
-    { key: 'replenish', label: '补货计划', perm: 'replenish.view' }
+    { key: 'prices', label: '供应商价格表', perm: 'price.view', ico: 'price', kw: 'jiage jg 比价 供应商价格' },
+    { key: 'replenish', label: '补货计划', perm: 'replenish.view', ico: 'replenish', kw: 'buhuo bh 补货 缺货 备货' }
   ]},
   { group: '基础资料', items: [
-    { key: 'customers', label: '客户管理', perm: 'customer.view' },
-    { key: 'suppliers', label: '供应商管理', perm: 'supplier.view' },
-    { key: 'materials', label: '物料管理', perm: 'material.view' },
-    { key: 'warehouses', label: '仓库管理', perm: 'warehouse.view' }
+    { key: 'customers', label: '客户管理', perm: 'customer.view', ico: 'customer', kw: 'kehu kh 客户 客户档案' },
+    { key: 'suppliers', label: '供应商管理', perm: 'supplier.view', ico: 'supplier', kw: 'gongyingshang gys 供应商' },
+    { key: 'materials', label: '物料管理', perm: 'material.view', ico: 'material', kw: 'wuliao wl 物料 商品 产品 胶带' },
+    { key: 'warehouses', label: '仓库管理', perm: 'warehouse.view', ico: 'warehouse', kw: 'cangku ck 仓库 库房' }
   ]},
   { group: '库存', items: [
-    { key: 'inventory', label: '库存查询', perm: 'inventory.view' },
-    { key: 'logs', label: '库存流水', perm: 'inventory.log' },
-    { key: 'checks', label: '库存盘点', perm: 'check.view' }
+    { key: 'inventory', label: '库存查询', perm: 'inventory.view', ico: 'inventory', kw: 'kucun kc 库存 现存量 结存' },
+    { key: 'logs', label: '库存流水', perm: 'inventory.log', ico: 'logs', kw: 'liushui ls 流水 出入库记录' },
+    { key: 'checks', label: '库存盘点', perm: 'check.view', ico: 'check', kw: 'pandian pd 盘点 盘库' }
   ]},
   { group: '报表', items: [
-    { key: 'carryover', label: '待结转库存', perm: 'report.carryover' },
-    { key: 'summary', label: '进销存汇总', perm: 'report.summary' },
-    { key: 'profit', label: '经营分析', perm: 'report.profit' },
-    { key: 'receivable', label: '应收账款', perm: 'ar.view' },
-    { key: 'payable', label: '应付账款', perm: 'ap.view' },
-    { key: 'payments', label: '收付款流水', perm: 'payment.receive' }
+    { key: 'carryover', label: '待结转库存', perm: 'report.carryover', ico: 'carryover', kw: 'daijiezhuan dz 结转 待结转' },
+    { key: 'summary', label: '进销存汇总', perm: 'report.summary', ico: 'summary', kw: 'jinxiaocun jxc 汇总 报表' },
+    { key: 'profit', label: '经营分析', perm: 'report.profit', ico: 'profit', kw: 'jingying fx 利润 毛利 趋势' },
+    { key: 'receivable', label: '应收账款', perm: 'ar.view', ico: 'receivable', kw: 'yingshou ys 应收 欠款 对账' },
+    { key: 'payable', label: '应付账款', perm: 'ap.view', ico: 'payable', kw: 'yingfu yf 应付 欠供应商' },
+    { key: 'payments', label: '收付款流水', perm: 'payment.receive', ico: 'payment', kw: 'shoukuan fukuan sk fk 收款 付款 回款 对账' }
   ]},
   { group: '系统', items: [
-    { key: 'users', label: '员工管理', perm: 'user.manage' },
-    { key: 'roles', label: '角色权限', perm: 'user.manage' },
-    { key: 'oplogs', label: '操作日志', perm: 'log.view' },
-    { key: 'settings', label: '系统设置', perm: 'setting.manage' },
-    { key: 'me', label: '我的账号' }
+    { key: 'users', label: '员工管理', perm: 'user.manage', ico: 'user', kw: 'yuangong yg 员工 账号 用户' },
+    { key: 'roles', label: '角色权限', perm: 'user.manage', ico: 'role', kw: 'juese qx 角色 权限' },
+    { key: 'oplogs', label: '操作日志', perm: 'log.view', ico: 'oplog', kw: 'caozuo rz 日志 记录' },
+    { key: 'settings', label: '系统设置', perm: 'setting.manage', ico: 'setting', kw: 'shezhi sz 设置 参数 备份' },
+    { key: 'me', label: '我的账号', ico: 'me', kw: 'wode zh 账号 密码 我的' }
   ]}
 ];
 
 const ROLE_NAME = { sales: '销售员', purchaser: '采购员', finance: '财务', manager: '主管', admin: '超级管理员' };
 
+/* 菜单项的先后顺序：搜索打分相同时按它排 */
+const MENU_ORDER = new Map();
+MENU.forEach((g, gi) => g.items.forEach((it, ii) => MENU_ORDER.set(it.key, gi * 100 + ii)));
+
+function groupOf(key) {
+  for (const g of MENU) if (g.items.some(i => i.key === key)) return g.group;
+  return '';
+}
+function itemOf(key) {
+  for (const g of MENU) for (const i of g.items) if (i.key === key) return i;
+  return null;
+}
+
+/* ---------------- 侧栏状态 ---------------- */
+/* 折叠状态、分组展开状态、最近访问都记在本地：
+   换页不重建外壳，这几个状态也就不会丢 */
+const NAV_KEY = 'wl_nav_pref_v1';
+const RECENT_KEY = 'wl_recent_v1';
+let navIndInit = false;
+
+const Nav = {
+  loaded: false,
+  collapsed: false,
+  open: {},
+  recent: [],
+
+  load() {
+    if (this.loaded) return;
+    this.loaded = true;
+    let pref = {};
+    try { pref = JSON.parse(localStorage.getItem(NAV_KEY) || '{}') || {}; } catch { pref = {}; }
+    this.collapsed = !!pref.collapsed;
+    this.open = (pref.open && typeof pref.open === 'object') ? pref.open : null;
+    let rec = [];
+    try { rec = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { rec = []; }
+    this.recent = Array.isArray(rec) ? rec.slice(0, 4) : [];
+
+    if (!this.open) {
+      // 第一次打开：屏幕不高就只展开当前所在组，免得一进来就是一条长龙
+      const short = typeof window !== 'undefined' && window.innerHeight && window.innerHeight < 820;
+      this.open = {};
+      for (const g of MENU) {
+        this.open[g.group] = !short || g.group === groupOf(App.route) || g.group === '工作台';
+      }
+    }
+    for (const g of MENU) if (typeof this.open[g.group] !== 'boolean') this.open[g.group] = true;
+  },
+
+  save() {
+    try {
+      localStorage.setItem(NAV_KEY, JSON.stringify({ collapsed: this.collapsed, open: this.open }));
+    } catch { /* 隐私模式下写不进去，忽略 */ }
+  },
+
+  /* 最近访问：最多 4 条，去重，最新的排最前 */
+  push(key) {
+    const arr = this.recent.filter(k => k !== key);
+    arr.unshift(key);
+    this.recent = arr.slice(0, 4);
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(this.recent)); } catch {}
+    const box = document.getElementById('nav-recent');
+    if (box) box.innerHTML = this.recentInner();
+  },
+
+  recentInner() {
+    const items = [];
+    for (const k of this.recent) {
+      const it = itemOf(k);
+      if (!it || (it.perm && !can(it.perm))) continue;
+      items.push(it);
+      if (items.length >= 4) break;
+    }
+    if (!items.length) return '';
+    return `<div class="nav-recent">
+      <div class="nav-recent-h">最近访问</div>
+      <div class="nav-recent-l">${items.map(i =>
+        `<button onclick="go('${i.key}')" title="${esc(i.label)}">${svg(i.ico || 'dot')}<span>${esc(i.label)}</span></button>`
+      ).join('')}</div>
+    </div>`;
+  },
+
+  toggle() {
+    this.load();
+    this.collapsed = !this.collapsed;
+    const shell = document.getElementById('shell');
+    if (shell) shell.classList.toggle('nav-mini', this.collapsed);
+    this.save();
+    setTimeout(syncNav, 260);   // 等宽度动画走完再量位置
+  },
+
+  group(btn) {
+    const box = btn && btn.closest ? btn.closest('.nav-group') : null;
+    if (!box) return;
+    const name = box.getAttribute('data-g');
+    const open = !box.classList.contains('is-open');
+    box.classList.toggle('is-open', open);
+    if (btn.setAttribute) btn.setAttribute('aria-expanded', String(open));
+    this.open[name] = open;
+    this.save();
+    const ind = document.getElementById('nav-ind');
+    if (!open && groupOf(App.route) === name && ind && ind.classList) ind.classList.remove('is-ready');
+    else syncNav();
+    setTimeout(syncNav, 280);
+  },
+
+  openDrawer() {
+    const shell = document.getElementById('shell');
+    if (shell) shell.classList.add('drawer');
+    // 抽屉打开时锁住背后的页面，手指滑到底不会带动内容
+    if (typeof document !== 'undefined' && document.body) document.body.style.overflow = 'hidden';
+  },
+  closeDrawer() {
+    const shell = document.getElementById('shell');
+    if (shell) shell.classList.remove('drawer');
+    if (typeof document !== 'undefined' && document.body) document.body.style.overflow = '';
+  },
+
+  drawerOpen() {
+    const shell = document.getElementById('shell');
+    return !!(shell && shell.classList && shell.classList.contains('drawer'));
+  }
+};
+
+/* 侧栏按钮的全局入口：onclick 里写 "Nav.xxx()" 前端检查脚本认不出，
+   统一用这几个短函数名包一层 */
+function navToggle() { Nav.toggle(); }
+function navGroup(btn) { Nav.group(btn); }
+function navDrawer() { Nav.openDrawer(); }
+/* 菜单项是 <a> 但没 href，不给 tabindex 就键盘聚焦不到；
+   聚焦后用回车/空格打开 */
+function navKey(e, key) {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(key); }
+}
+
+/* ---------------- 侧栏 HTML ---------------- */
+function navHTML() {
+  Nav.load();
+  const cur = App.route;
+  const curGroup = groupOf(cur);
+  if (curGroup) Nav.open[curGroup] = true;   // 当前所在组永远展开
+
+  return MENU.map(g => {
+    const items = g.items.filter(i => !i.perm || can(i.perm));
+    if (!items.length) return '';
+    const open = Nav.open[g.group] !== false;
+    return `<div class="nav-group${open ? ' is-open' : ''}" data-g="${esc(g.group)}">
+      <button class="nav-g" onclick="navGroup(this)" aria-expanded="${open}">
+        <span>${esc(g.group)}</span>${items.length > 1 ? `<em>${items.length}</em>` : ''}
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10l4 4 4-4"/></svg>
+      </button>
+      <div class="nav-items"><div class="nav-items-in">${items.map(i =>
+        `<a class="${cur === i.key ? 'on' : ''}" data-k="${i.key}" data-t="${esc(i.label)}" title="${esc(i.label)}"
+           tabindex="0"${cur === i.key ? ' aria-current="page"' : ''}
+           onclick="go('${i.key}')" onkeydown="navKey(event,'${i.key}')">${svg(i.ico || 'dot')}<span>${esc(i.label)}</span></a>`
+      ).join('')}</div></div>
+    </div>`;
+  }).join('');
+}
+
+/* 同步选中态：滑块指示器滑到当前项，只有看不见时才滚动侧栏 */
+function syncNav() {
+  const nav = document.getElementById('nav');
+  if (!nav) return;
+  let active = null;
+  const links = nav.querySelectorAll ? nav.querySelectorAll('a[data-k]') : [];
+  for (const a of links) {
+    const on = a.getAttribute('data-k') === App.route;
+    if (a.classList) a.classList.toggle('on', on);
+    if (on) active = a;
+  }
+
+  const ind = document.getElementById('nav-ind');
+  if (ind && ind.style) {
+    if (active && active.offsetParent !== null) {
+      const put = () => {
+        ind.style.height = active.offsetHeight + 'px';
+        ind.style.transform = 'translateY(' + active.offsetTop + 'px)';
+        if (ind.classList) ind.classList.add('is-ready');
+      };
+      if (!navIndInit) {
+        // 首帧先定位再开启过渡，否则会从顶部滑下来
+        ind.style.transition = 'none';
+        put();
+        navIndInit = true;
+        const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => setTimeout(f, 16);
+        raf(() => { ind.style.transition = ''; });
+      } else put();
+    } else if (ind.classList) {
+      ind.classList.remove('is-ready');
+    }
+  }
+
+  const box = document.getElementById('nav-scroll');
+  if (active && box && box.getBoundingClientRect && box.clientHeight) {
+    const ar = active.getBoundingClientRect();
+    const br = box.getBoundingClientRect();
+    const pad = 12;
+    if (ar.top < br.top + pad) box.scrollTo({ top: box.scrollTop + ar.top - br.top - pad, behavior: 'smooth' });
+    else if (ar.bottom > br.bottom - pad) box.scrollTo({ top: box.scrollTop + ar.bottom - br.bottom + pad, behavior: 'smooth' });
+  }
+  updateNavFade();
+}
+
+/* 菜单没到底时，底部压一层渐变，提示"下面还有"，滚到底就撤掉 */
+function updateNavFade() {
+  const box = document.getElementById('nav-scroll');
+  const fade = document.getElementById('nav-fade');
+  if (!box || !fade || !fade.classList) return;
+  const more = box.scrollHeight - box.scrollTop - box.clientHeight > 6;
+  fade.classList.toggle('on', more);
+}
+
+/* 顶栏右上角：名字和角色一样时只显示一次，别写成"超级管理员 · 超级管理员" */
+function whoHtml() {
+  const name = App.user.name || '';
+  const role = ROLE_NAME[App.user.role] || App.user.role || '';
+  if (!role || role === name) return esc(name);
+  return `${esc(name)}<i>·</i>${esc(role)}`;
+}
+
+/* ---------------- 功能搜索面板（Ctrl/⌘ + K） ---------------- */
+const Palette = {
+  el: null,
+  keys: [],
+  idx: 0,
+  prev: null,
+
+  toggle() { this.el ? this.close() : this.show(); },
+
+  show() {
+    if (!App.user || this.el) return;
+    Nav.load();
+    this.prev = typeof document !== 'undefined' ? document.activeElement : null;
+    const wrap = document.createElement('div');
+    wrap.className = 'pal-mask';
+    wrap.innerHTML = `<div class="pal" role="dialog" aria-modal="true" aria-label="搜索功能">
+      <div class="pal-head">
+        ${svg('search')}
+        <input id="pal-q" type="text" autocomplete="off" spellcheck="false" placeholder="搜索功能：入库、客户、应收、对账…">
+        <kbd>ESC</kbd>
+      </div>
+      <div class="pal-body" id="pal-body"></div>
+      <div class="pal-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+        <span><kbd>Enter</kbd> 打开</span>
+        <span class="pal-count">Ctrl K 随时唤起</span>
+      </div>
+    </div>`;
+    document.body.appendChild(wrap);
+    this.el = wrap;
+    const q = wrap.querySelector('#pal-q');
+    if (q) {
+      q.addEventListener('input', () => this.render(q.value));
+      q.addEventListener('keydown', (e) => this.key(e));
+    }
+    wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) this.close(); });
+    this.render('');
+    setTimeout(() => { if (q) q.focus(); }, 20);
+  },
+
+  render(query) {
+    if (!this.el) return;
+    const body = this.el.querySelector('#pal-body');
+    if (!body) return;
+    const q = String(query || '').trim().toLowerCase();
+    const secs = [];
+
+    if (!q) {
+      const rec = Nav.recent.map(k => itemOf(k)).filter(it => it && (!it.perm || can(it.perm))).slice(0, 3);
+      if (rec.length) secs.push({ title: '最近访问', items: rec });
+      const all = [];
+      for (const g of MENU) for (const it of g.items) if (!it.perm || can(it.perm)) all.push(it);
+      secs.push({ title: '全部功能', items: all });
+    } else {
+      const hit = [];
+      for (const g of MENU) {
+        for (const it of g.items) {
+          if (it.perm && !can(it.perm)) continue;
+          const label = it.label.toLowerCase();
+          const kw = (it.kw || '').toLowerCase();
+          let s = 0;
+          if (label.startsWith(q)) s = 100;
+          else if (label.includes(q)) s = 80;
+          else if (kw.split(/\s+/).some(w => w && w.startsWith(q))) s = 60;
+          else if ((label + ' ' + g.group + ' ' + kw).includes(q)) s = 30;
+          if (s) hit.push({ it, s });
+        }
+      }
+      hit.sort((a, b) => b.s - a.s || (MENU_ORDER.get(a.it.key) - MENU_ORDER.get(b.it.key)));
+      secs.push({ title: hit.length ? '搜索结果' : '', items: hit.map(h => h.it) });
+    }
+
+    this.keys = [];
+    let n = 0;
+    const html = secs.map(sec => {
+      if (!sec.items.length) return '';
+      const rows = sec.items.map(it => {
+        this.keys.push(it.key);
+        const i = n++;
+        return `<button class="pal-i${i === 0 ? ' sel' : ''}" data-i="${i}" onclick="palettePick('${it.key}')">
+          ${svg(it.ico || 'dot')}<span class="pal-l">${mark(it.label, q)}</span>
+          <span class="pal-g">${esc(groupOf(it.key))}</span>
+        </button>`;
+      }).join('');
+      return (sec.title ? `<div class="pal-sec">${sec.title}</div>` : '') + rows;
+    }).join('');
+
+    body.innerHTML = this.keys.length ? html
+      : `<div class="pal-empty">没有找到「${esc(String(query || '').trim())}」<br>试试「入库」「客户」「应收」，或拼音首字母 rk / kh / ys</div>`;
+    this.idx = 0;
+  },
+
+
+  key(e) {
+    if (e.key === 'Escape') { e.preventDefault(); this.close(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!this.keys.length) return;
+      this.idx = (this.idx + (e.key === 'ArrowDown' ? 1 : -1) + this.keys.length) % this.keys.length;
+      this.sel();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const k = this.keys[this.idx];
+      if (k) this.pick(k);
+    }
+  },
+
+  sel() {
+    if (!this.el) return;
+    const rows = this.el.querySelectorAll('.pal-i');
+    rows.forEach((r, i) => r.classList.toggle('sel', i === this.idx));
+    const cur = rows[this.idx];
+    if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+  },
+
+  pick(key) { this.close(); go(key); },
+
+  close() {
+    if (!this.el) return;
+    const el = this.el;
+    this.el = null;
+    el.remove();
+    if (this.prev && this.prev.focus) this.prev.focus();
+  }
+};
+
+/* 搜索词在名称里高亮：先转义再插 <b>，避免把用户输入当 HTML */
+function mark(label, q) {
+  const text = String(label || '');
+  if (!q) return esc(text);
+  const at = text.toLowerCase().indexOf(q);
+  if (at < 0) return esc(text);
+  return esc(text.slice(0, at)) + '<b>' + esc(text.slice(at, at + q.length)) + '</b>' + esc(text.slice(at + q.length));
+}
+
+function paletteShow() { Palette.show(); }
+function palettePick(key) { Palette.pick(key); }
+
+/* ---------------- 页面切换 ---------------- */
+/**
+ * 切页只换内容区，不重建外壳。
+ * 原来是整页 innerHTML 重写，侧栏跟着重建、滚动位置归零，
+ * 一点下方菜单，刚点的项就从视野里消失，看着像"又跳回首页"。
+ */
+function go(route) {
+  if (!PAGES[route]) route = 'dashboard';
+  App.route = route;
+  Nav.load();
+
+  // 从搜索面板跳到被收起的组：先展开这组，再定位
+  const g = groupOf(route);
+  if (g && Nav.open[g] === false) {
+    Nav.open[g] = true;
+    Nav.save();
+    const nav = document.getElementById('nav');
+    if (nav) {
+      nav.innerHTML = '<i class="nav-ind" id="nav-ind"></i>' + navHTML();
+      navIndInit = false;
+    }
+  }
+
+  if (document.getElementById('page')) renderPage();
+  else render();
+
+  try { window.scrollTo(0, 0); } catch { /* 测试环境没有滚动条 */ }
+  Nav.push(route);
+  Nav.closeDrawer();
+}
+
+/* 只换内容，侧栏和顶栏保持不动 */
+function renderPage() {
+  const el = document.getElementById('page');
+  if (!el) { render(); return; }
+  const pageFn = PAGES[App.route] || PAGES.dashboard;
+  if (el.classList) el.classList.remove('page-enter');
+  void el.offsetWidth;      // 强制重排，让入场动画每次都能重放
+  el.innerHTML = pageFn();
+  if (el.classList) el.classList.add('page-enter');
+  if (pageFn.afterRender) pageFn.afterRender();
+
+  syncNav();
+  const crumb = document.getElementById('crumb');
+  if (crumb) crumb.innerHTML = findTitle(App.route).crumb;
+  const t = findTitle(App.route).label;
+  document.title = t + ' · 万楼进销存';
+}
+
+/* ---------------- 渲染外壳 ---------------- */
 function render() {
   const root = document.getElementById('app');
   if (!App.user) {
@@ -197,46 +642,83 @@ function render() {
     return;
   }
 
+  Nav.load();
+
   // 当前路由若没有权限，回落到看板，避免渲染出空白页
   const allowed = new Set();
-  for (const g of MENU) for (const i of g.items) if (!i.perm || can(i.perm)) allowed.add(i.key);
+  for (const grp of MENU) for (const i of grp.items) if (!i.perm || can(i.perm)) allowed.add(i.key);
   if (!allowed.has(App.route)) App.route = 'dashboard';
-
-  const navHtml = MENU.map(g => {
-    const items = g.items.filter(i => !i.perm || can(i.perm));
-    if (!items.length) return '';
-    return `<div class="nav-g">${g.group}</div>` + items.map(i =>
-      `<a class="${App.route === i.key ? 'on' : ''}" onclick="go('${i.key}')">${i.label}</a>`
-    ).join('');
-  }).join('');
 
   const pageFn = PAGES[App.route] || PAGES.dashboard;
   const title = findTitle(App.route);
+  const keepScroll = (document.getElementById('nav-scroll') || {}).scrollTop || 0;
 
   root.innerHTML = `
-    <div class="app">
-      <aside class="side">
-        <div class="brand"><b>万楼进销存</b><small>河南万楼商贸有限公司</small></div>
-        <nav class="nav">${navHtml}</nav>
-        <div class="side-foot"><b>${esc(App.user.name)}</b>${ROLE_NAME[App.user.role] || App.user.role}</div>
+    <div class="app${Nav.collapsed ? ' nav-mini' : ''}" id="shell">
+      <div class="nav-scrim" onclick="navDrawerClose()"></div>
+      <aside class="side" id="side">
+        <div class="brand">
+          <span class="brand-logo">万</span>
+          <div class="brand-t"><b>万楼进销存</b><small>河南万楼商贸有限公司</small></div>
+          <button class="brand-fold" onclick="navToggle()" title="收起菜单，给内容腾地方">${svg('fold')}</button>
+          <button class="brand-x" onclick="navDrawerClose()" aria-label="收起菜单">×</button>
+        </div>
+        <button class="nav-search" onclick="paletteShow()" title="搜索功能（Ctrl + K）">
+          ${svg('search')}<span>搜索功能</span><kbd>Ctrl K</kbd>
+        </button>
+        <div class="nav-wrap">
+          <div class="nav-scroll" id="nav-scroll">
+          <div id="nav-recent">${Nav.recentInner()}</div>
+            <nav class="nav" id="nav"><i class="nav-ind" id="nav-ind"></i>${navHTML()}</nav>
+          </div>
+          <div class="nav-fade" id="nav-fade"></div>
+        </div>
+        <div class="side-foot">
+          <span class="avatar">${esc((App.user.name || '?').slice(0, 1))}</span>
+          <div class="side-me" onclick="go('me')" title="我的账号">
+            <b>${esc(App.user.name)}</b>
+            <small>${ROLE_NAME[App.user.role] || App.user.role}</small>
+          </div>
+          <button class="foot-btn" onclick="logout()" title="退出登录">${svg('logout')}</button>
+        </div>
       </aside>
       <div class="main">
         <div class="top">
-          <div class="crumb">${title.crumb}</div>
+          <button class="top-menu" onclick="navDrawer()" title="打开菜单">${svg('menu')}</button>
+          <div class="crumb" id="crumb">${title.crumb}</div>
           <div class="spacer"></div>
-          <div class="who">${esc(App.user.name)} · ${ROLE_NAME[App.user.role] || ''}</div>
-          <button class="btn sm" onclick="go('me')">我的账号</button>
+          <button class="top-search" onclick="paletteShow()" title="搜索功能（Ctrl + K）">
+            ${svg('search')}<span>搜索</span><kbd>Ctrl K</kbd>
+          </button>
+          <div class="who">${whoHtml()}</div>
           <button class="btn sm" onclick="logout()">退出</button>
         </div>
-        <div class="content" id="page">${pageFn()}</div>
+        <div class="content page-enter" id="page">${pageFn()}</div>
       </div>
     </div>`;
+
   if (pageFn.afterRender) pageFn.afterRender();
+
+  // 重建外壳时把侧栏滚动位置还回去（改权限之类的操作会走到这里）
+  const box = document.getElementById('nav-scroll');
+  if (box && keepScroll) box.scrollTop = keepScroll;
+  if (box && box.addEventListener) box.addEventListener('scroll', updateNavFade, { passive: true });
+  navIndInit = false;
+  syncNav();
+  document.title = title.label + ' · 万楼进销存';
 }
 
+function navDrawerClose() { Nav.closeDrawer(); }
+
 function findTitle(key) {
-  for (const g of MENU) for (const i of g.items) if (i.key === key) return { crumb: `${g.group} / <b>${i.label}</b>` };
-  return { crumb: '首页' };
+  for (const g of MENU) {
+    for (const i of g.items) {
+      if (i.key === key) {
+        return { label: i.label, crumb: `${esc(g.group)}<i>/</i><b>${esc(i.label)}</b>` };
+      }
+    }
+  }
+  return { label: '首页看板', crumb: '<b>首页看板</b>' };
 }
 
 /* ---------------- 登录 ---------------- */
@@ -367,6 +849,9 @@ async function logout(silent) {
   try { if (!silent) await api('/auth/logout', 'POST'); } catch {}
   App.token = ''; App.user = null; App.perms = new Set();
   localStorage.removeItem('wl_token');
+  // 退出时把浮层收拾干净，别让搜索面板或手机抽屉压在登录页上
+  if (typeof Palette !== 'undefined') Palette.close();
+  if (typeof Nav !== 'undefined') Nav.closeDrawer();
   // 下次进登录页换一批问候语和话术，滑块也要重新拖
   if (typeof LoginDecor !== 'undefined') LoginDecor.reset();
   if (typeof LoginSlider !== 'undefined') LoginSlider.reset();
@@ -665,5 +1150,30 @@ function previewA4(title, bodyHtml, extraFooter = '') {
     body: `<div class="a4-preview"><style>${A4_CSS}</style><div class="a4">${bodyHtml}</div></div>`,
     footer: `<button class="btn" onclick="closeDialog()">关闭</button>${extraFooter}
       <button class="btn primary" onclick="printHtml(document.querySelector('.a4-preview .a4').outerHTML, '${esc(title)}')">打印 A4</button>`
+  });
+}
+
+/* ---------------- 全局快捷键 ---------------- */
+/* Ctrl/⌘ + K 唤起功能搜索；Esc 依次关掉搜索面板、抽屉、弹窗 */
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('keydown', (e) => {
+    if (App.user && (e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') {
+      e.preventDefault();
+      Palette.toggle();
+      return;
+    }
+    if (e.key === 'Escape') {
+      // 由内到外关：搜索面板 → 手机抽屉 → 弹窗
+      if (Palette.el) { e.preventDefault(); Palette.close(); return; }
+      if (Nav.drawerOpen()) { e.preventDefault(); Nav.closeDrawer(); return; }
+      closeDialog();
+    }
+  });
+}
+
+/* 转回电脑屏幕时把抽屉收掉，否则页面还锁着滚动 */
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('resize', () => {
+    if (window.innerWidth > 900) Nav.closeDrawer();
   });
 }
