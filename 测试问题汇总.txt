@@ -134,3 +134,30 @@
       - 系统设置 → 业务参数 → 登录图形验证码，可以关闭（内网单机使用时可关）。
       - 回归测试：test/captcha-test.js（8 组 20 项断言全部通过）；
         test/login-lock-test.js 已同步改造，仍然全部通过。
+
+2026-11-02（代码复查发现，不是用户反馈）
+
+1. 采购员能看到全公司的入库单，改个单号还能打开别人的单。
+   原因：docs.js 里判断角色写成了 role === 'purchase'，而员工表里的角色值是
+   'purchaser'，条件永远不成立，等于这层隔离从来没生效过。
+   ✅ 2026-11-02 已修复：
+      - 统一到 biz-common.js 的 docOwnerRole() / canAccessDoc()：
+        出库单、销售退货归销售员；入库单、采购退货归采购员。
+      - 列表、详情、修改、提交、导出五个入口全部按同一口径校验。
+        另外补上两个原来漏掉的入口：/api/docs/:id（打印用的通用详情）、
+        /api/export/docs/:key/:id（单据导出）。
+      - 回归测试：test/purchaser-scope-test.js（13 项全部通过，
+        含「采购员自己的单照常能看能提交」和「超管仍能看到全部」）。
+
+2. 通用单据列表 /api/docs 的分页信息字段叫 pagination，其它列表都叫 page，
+   前端按 page 取，取到的是 undefined。
+   ✅ 2026-11-02 已统一为 page（这个接口前端暂时没用到，顺手对齐）。
+
+3. test/pagination-test.js 把地址写死成 localhost:3000，跑测试会往真实库里灌
+   60 个客户、30 个供应商、25 个物料。本次已清掉它灌进去的 240 客户 / 120 供应商 /
+   100 物料（清前备份 data/backup/wanlou.db.before-分页测试数据清理-20261102-2235），
+   脚本改成认 TEST_BASE。
+   顺带修了三个因为功能演进而失效的测试脚本：
+   - test/login-helper.js：loginAt() 拼滑块地址时多拼了一层 /api/auth（trend-test 因此登录失败）
+   - test/trend-test.js：新建员工漏了工号、销售登录没走滑块、「本月」写死 2026-10
+   - test/roll-log-unit-test.js：备注文案从「支数不变」改成「卷数不变」，断言跟着放宽

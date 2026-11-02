@@ -7,6 +7,7 @@ const { route, bad, notFound, forbidden, logAction } = require('../http-framewor
 const { db, now } = require('../db');
 const { buildXlsx, readTable, S } = require('../xlsx');
 const { nextCode } = require('./base');
+const { canAccessDoc } = require('../biz-common');
 
 function setting(key, def = '') {
   const r = db.prepare('SELECT value FROM settings WHERE key=?').get(key);
@@ -50,9 +51,7 @@ route('GET', '/api/export/docs/:key/:id', async (ctx) => {
 
   const doc = db.prepare('SELECT * FROM docs WHERE id=? AND type=?').get(Number(ctx.params.id), conf.type);
   if (!doc) notFound('单据不存在');
-  if (ctx.user.role === 'sales' && doc.created_by !== ctx.user.userId && doc.salesperson_id !== ctx.user.userId) {
-    forbidden('只能导出自己的单据');
-  }
+  if (!canAccessDoc(ctx, doc, { allowSalesperson: true })) forbidden('只能导出自己的单据');
 
   const partnerTable = conf.partner === 'customer' ? 'customers' : 'suppliers';
   const partner = db.prepare(`SELECT * FROM ${partnerTable} WHERE id=?`).get(doc.partner_id) || {};

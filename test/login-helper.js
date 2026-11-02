@@ -71,11 +71,16 @@ async function loginToken(base, username, password) {
 }
 
 /**
- * 直接给完整的登录地址，自己推出滑块接口地址（把结尾的 /login 换成 /slider）。
+ * 直接给完整的登录地址，自己推出滑块接口地址。
  * 老脚本各自拼 URL 的方式不一样（有的带 /api 前缀、有的不带），用这个最省事。
+ *
+ * 注意：滑块地址是「站点根 + /api/auth/slider」，所以要取登录地址的 origin，
+ * 不能简单去掉结尾的 /login——那样得到的是 http://host/api/auth，
+ * 再拼一次 /api/auth/slider 就变成 .../api/auth/api/auth/slider（404），
+ * 滑块 token 拿不到，登录必然报「请先拖动滑块完成验证」。trend-test 就是这么断的。
  */
 async function loginAt(loginUrl, username, password) {
-  const base = String(loginUrl).replace(/\/login$/, '');
+  const base = new URL(loginUrl).origin;
   const body = { username, password };
   try {
     const challenge = await fetchSlider(base);

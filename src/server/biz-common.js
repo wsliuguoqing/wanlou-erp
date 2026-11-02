@@ -188,7 +188,35 @@ function scopeSqlForSales(ctx, alias = 'q') {
   return { sql: ` AND (${alias}.created_by=? OR ${alias}.salesperson_id=?)`, args: [ctx.user.userId, ctx.user.userId] };
 }
 
+/**
+ * 单据归属哪个角色管：
+ *   出库单 / 销售退货 → 销售员（客户侧）
+ *   入库单 / 采购退货 → 采购员（供应商侧）
+ *   盘点单等其它类型不属于任何角色，返回 null 表示不限制。
+ *
+ * 注意角色名是 purchaser，不是 purchase。之前 docs.js 里写成 'purchase'，
+ * 条件永远不成立，采购员能看到所有人的入库单，属于权限漏洞。
+ */
+function docOwnerRole(type) {
+  if (type === 'OUT' || type === 'SRET') return 'sales';
+  if (type === 'IN' || type === 'PRET') return 'purchaser';
+  return null;
+}
+
+/**
+ * 当前用户能否访问这张单据（列表/详情/修改/提交/导出统一口径）。
+ * opts.allowSalesperson：查看类操作允许「该客户的负责销售」看，改单类操作不允许。
+ */
+function canAccessDoc(ctx, doc, opts = {}) {
+  const owner = docOwnerRole(doc.type);
+  if (!owner || ctx.user.role !== owner) return true;
+  if (doc.created_by === ctx.user.userId) return true;
+  if (opts.allowSalesperson && owner === 'sales' && doc.salesperson_id === ctx.user.userId) return true;
+  return false;
+}
+
 module.exports = {
   setting, round2, round3, bizSn, materialSnapshot, defaultSalePrice, lastPriceHint, amountInWords,
-  sendFile, XLSX_MIME, DOCX_MIME, customerOf, userName, userPhone, scopeSqlForSales
+  sendFile, XLSX_MIME, DOCX_MIME, customerOf, userName, userPhone, scopeSqlForSales,
+  docOwnerRole, canAccessDoc
 };

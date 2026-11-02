@@ -6,7 +6,7 @@
 const { route, bad, notFound, forbidden, logAction, pageParams, pageMeta, clampPage } = require('../http-framework');
 const { db, now, today } = require('../db');
 const { nextCode } = require('./base');
-const { userName, userPhone, amountInWords, materialSnapshot, lastPriceHint } = require('../biz-common');
+const { userName, userPhone, amountInWords, materialSnapshot, lastPriceHint, docOwnerRole, canAccessDoc } = require('../biz-common');
 
 /* 退货单引用的原单（出库单/入库单）。老库升级时补字段 */
 try { db.exec('ALTER TABLE docs ADD COLUMN origin_doc_id INTEGER'); } catch { /* 已存在 */ }
@@ -272,7 +272,7 @@ function saveDoc(ctx, docId, type, submit) {
     doc = db.prepare('SELECT * FROM docs WHERE id=?').get(docId);
     if (!doc || doc.type !== type) notFound('单据不存在');
     if (!['draft', 'rejected'].includes(doc.status)) bad('只有草稿或已驳回的单据可以修改');
-    if (ctx.user.role === 'sales' && doc.created_by !== ctx.user.userId) forbidden('只能修改自己的单据');
+    if (!canAccessDoc(ctx, doc)) forbidden('只能修改自己的单据');
   }
 
   const docDate = b.doc_date || today();
@@ -976,7 +976,9 @@ function listRoute(type) {
     // 条件单独拼：列表要联表取名称，合计/计数不用联表，两者参数不能混用
     let where = ' WHERE d.type = ?';
     const wArgs = [type];
+    // 数据隔离：销售员只看客户侧自己的单，采购员只看供应商侧自己的单。
     if (ctx.user.role === 'sales') { where += ' AND (d.created_by = ? OR d.salesperson_id = ?)'; wArgs.push(ctx.user.userId, ctx.user.userId); }
+    if (ctx.user.role === docOwnerRole(type)) { where += ' AND d.created_by = ?'; wArgs.push(ctx.user.userId); }
     if (keyword) { where += ' AND (d.sn LIKE ? OR d.contract_sn LIKE ?)'; wArgs.push(`%${keyword}%`, `%${keyword}%`); }
     if (contract) { where += ' AND d.contract_sn LIKE ?'; wArgs.push(`%${contract}%`); }
     if (type === 'IN' && supplier) { where += ' AND EXISTS (SELECT 1 FROM suppliers sf WHERE sf.id=d.partner_id AND sf.name LIKE ?)'; wArgs.push(`%${supplier}%`); }
@@ -1058,7 +1060,7 @@ function detailRoute(type) {
     const id = Number(ctx.params.id);
     const doc = db.prepare('SELECT * FROM docs WHERE id=? AND type=?').get(id, type);
     if (!doc) notFound('单据不存在');
-    if (ctx.user.role === 'sales' && doc.created_by !== ctx.user.userId && doc.salesperson_id !== ctx.user.userId) {
+    if (!canAccessDoc(ctx, doc, { allowSalesperson: true })) {
       forbidden('只能查看自己的单据');
     }
     const partnerTable = meta.partner === 'customer' ? 'customers' : 'suppliers';
@@ -1095,7 +1097,7 @@ route('POST', '/api/docs/:id/submit', async (ctx) => {
   if (!['draft', 'rejected'].includes(doc.status)) bad('当前状态不能提交');
   const meta = DOC_META[doc.type];
   ctx.need(meta.create);
-  if (ctx.user.role === 'sales' && doc.created_by !== ctx.user.userId) forbidden('只能提交自己的单据');
+  if (!canAccessDoc(ctx, doc)) forbidden('只能提交自己的单据');
 
   // 草稿走这个接口提交时同样要校验库存，不能只在新建/编辑页面校验
   const items = db.prepare('SELECT * FROM doc_items WHERE doc_id=?').all(id);
@@ -1298,6 +1300,9 @@ route('GET', '/api/docs/:id', async (ctx) => {
   if (!doc) notFound('单据不存在');
   const meta = DOC_META[doc.type];
   ctx.need(meta.view);
+  // 打印/详情走的通用入口，同样要过角色隔离，
+  // 否则把单号直接拼进来就能绕过 /api/docs/{类型}/:id 的校验
+  if (!canAccessDoc(ctx, doc, { allowSalesperson: true })) forbidden('只能查看自己的单据');
   // 明细字段与 /api/docs/{类型}/:id 保持一致，打印模板两边都能直接用
   const items = db.prepare(`SELECT di.*, m.name AS material_name, m.code AS material_code,
       m.model AS material_model, m.model_edited AS material_model_edited, m.spec AS material_spec,
@@ -1351,13 +1356,9 @@ route('GET', '/api/docs', async (ctx) => {
   if (from) { where.push('doc_date>=?'); args.push(from); }
   if (to) { where.push('doc_date<=?'); args.push(to); }
 
-  // 销售员只看自己的单
-  if (ctx.user.role === 'sales' && meta.partner === 'customer') {
-    where.push('created_by=?');
-    args.push(ctx.user.userId);
-  }
-  // 采购员只看自己的单
-  if (ctx.user.role === 'purchase' && meta.partner === 'supplier') {
+  // 数据隔离：销售员只看客户侧自己的单，采购员只看供应商侧自己的单。
+  // 角色名必须跟 users 表里的值一致（purchaser），写成 purchase 会静默失效。
+  if (ctx.user.role === docOwnerRole(type)) {
     where.push('created_by=?');
     args.push(ctx.user.userId);
   }
@@ -1383,7 +1384,9 @@ route('GET', '/api/docs', async (ctx) => {
       created_by: d.created_by, created_by_name: uMap.get(d.created_by) || '',
       created_at: d.created_at
     })),
-    pagination: pageMeta(total, pg)
+    // 与其它列表接口保持一致：分页信息统一放在 page 里（原来这里叫 pagination，
+    // 前端按 page 取，取不到就是 undefined）
+    page: pageMeta(total, pg)
   };
 });
 

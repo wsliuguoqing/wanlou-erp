@@ -6,7 +6,7 @@
  * 业务看不懂；按流水汇总得到 548.89 支，实际在库 566 支，两头对不上。
  *
  * 现在的口径：一次分切只有把某一支切完（变成已用完/料头）才让支数 -1，
- * 没切完就记 0，备注写清「支数不变」。
+ * 没切完就记 0，备注写清「卷数不变」（早期叫「支数不变」，两种叫法都认）。
  *
  * 用法：node test/roll-log-unit-test.js
  * 自己在临时数据目录起服务（端口 3998），跑完关掉，不碰 data/wanlou.db。
@@ -133,7 +133,7 @@ async function waitReady(ms = 15000) {
     const cut1 = L.find(r => r.doc_sn === out1.sn && String(r.remark).startsWith('分切'));
     ok(!!cut1, `分切流水已写入：${cut1 ? cut1.remark : '未找到'}`);
     ok(cut1 && cut1.qty_change === 0, '切不完一支时流水数量是 0（不再是 -0.083）', cut1 && String(cut1.qty_change));
-    ok(cut1 && cut1.remark.includes('支数不变'), '备注写明「支数不变」', cut1 && cut1.remark);
+    ok(cut1 && /(卷|支)数不变/.test(cut1.remark), '备注写明「卷数不变」', cut1 && cut1.remark);
     ok(await openRolls() === 2, '在库仍是 2 支');
 
     /* ---------- 3. 再分切 1100mm，正好把一支切完 ---------- */
@@ -146,7 +146,7 @@ async function waitReady(ms = 15000) {
     const cut2 = L.find(r => r.doc_sn === out2.sn && String(r.remark).startsWith('分切'));
     ok(!!cut2, `分切流水已写入：${cut2 ? cut2.remark : '未找到'}`);
     ok(cut2 && cut2.qty_change === -1, '切完一支时流水数量是 -1 支', cut2 && String(cut2.qty_change));
-    ok(cut2 && cut2.remark.includes('切完 1 支'), '备注写明「切完 1 支」', cut2 && cut2.remark);
+    ok(cut2 && /切完 1 (卷|支)/.test(cut2.remark), '备注写明「切完 1 卷」', cut2 && cut2.remark);
     ok(await openRolls() === 1, '在库变成 1 支');
 
     /* ---------- 4. 流水合计 = 在库支数 ---------- */
