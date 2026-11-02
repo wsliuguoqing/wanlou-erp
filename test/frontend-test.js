@@ -11,7 +11,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const WEB = path.join(__dirname, '..', 'src', 'web');
-const FILES = ['core.js', 'pages-docs.js', 'pages-base.js', 'pages-reports.js', 'pages-trend.js',
+// 浏览器里这些脚本共用一个全局作用域，login.js 也一起加载：
+// 顶层同名 const 会让后加载的那个脚本整段解析失败（登录页曾因此左侧整块空白）
+const FILES = ['core.js', 'login.js', 'pages-docs.js', 'pages-base.js', 'pages-reports.js', 'pages-trend.js',
   'pages-quote.js', 'pages-contract.js', 'pages-price.js', 'pages-replenish.js', 'pages-admin.js'];
 
 const fakeEl = () => ({
@@ -323,7 +325,7 @@ console.log('\n--- 输入框版式 ---\n');
     '勾选框不会被 input{width:100%} 撑变形，正确');
   has(/\.bar>\*:not\(\.spacer\)\{flex:0 0 auto\}/,
     '筛选栏控件保持设定宽度、超出时换行，正确');
-  has(/\.form-grid\{[^}]*auto-fill[^}]*minmax\(180px/,
+  has(/\.form-grid\{[^}]*auto-fill[^}]*minmax\(1[89]0px/,
     '表单栅格各行字段等宽，正确');
   has(/\.clip\{[^}]*text-overflow:ellipsis/,
     '长文本列用省略号收口，正确');
@@ -339,6 +341,33 @@ console.log('\n--- 输入框版式 ---\n');
   }
   if (bad.length) fail(`以下文件的备注字段还是单行输入框：${bad.join('、')}`);
   else pass('单据/报价单/客户备注都是多行文本框，正确');
+}
+
+/* 表格自适应：字号放大后十几个列的表会顶出容器，全靠 core.js 的 fitTable 兜住 */
+console.log('\n--- 表格自适应 ---\n');
+{
+  const css = fs.readFileSync(path.join(WEB, 'styles.css'), 'utf8');
+  const core = fs.readFileSync(path.join(WEB, 'core.js'), 'utf8');
+  const has = (cond, ok, msg) => { if (cond) pass(ok); else fail(msg); };
+
+  has(/function fitTable\(/.test(core) && /function fitTables\(/.test(core),
+    'core.js 有表格自适应（溢出时按比例收窄，不再横向滚动）',
+    'core.js 缺少 fitTable/fitTables，长表格会重新顶出容器需要左右拖');
+  has(/FIT_RIGID/.test(core) && /日期\|时间\|金额/.test(core),
+    '日期/金额这类列不许截断，优先压缩单号、客户名等长文本',
+    '缺少按列重要程度分级收缩，日期和金额会被截成 2026-1… / 10,33…');
+  has(/new MutationObserver/.test(core),
+    '用观察器捕捉异步渲染出来的表格，各页面不用各自调用',
+    '没有 MutationObserver，列表数据回来后重画的表格量不到');
+  has(/\.tw table\.has-fit th,\.tw table\.has-fit td\{overflow:hidden\}/.test(css) && /\.tw table\.has-fit td\.ell\{text-overflow:ellipsis\}/.test(css),
+    '只在压缩过的表上裁切单元格，纯文字才显示省略号，全文进 title',
+    '缺少单元格溢出裁剪，固定布局下文字会顶出格子');
+  has(/toggle\('ell'/.test(core) && /\.tag,\.btn,img,svg/.test(core),
+    '带标签/按钮的单元格不做省略号，按钮不会被「…」顶掉',
+    '所有单元格都上省略号会把标签和按钮整块替换成「…」，按钮点不到');
+  has(/table\.fit-tight th\{white-space:normal/.test(css),
+    '列特别多时表头允许折两行，不被单行表头撑宽',
+    '缺少 .fit-tight 折行规则，1024 宽的屏仍会横向溢出');
 }
 
 /* 明细表列对齐：表头有条件列时，每一行都必须渲染同样的单元格数，否则整列左移 */
@@ -400,9 +429,22 @@ console.log('\n--- 侧栏结构 ---\n');
   } else {
     fail('.nav-group 若改成 position:relative，offsetTop 会变成组内偏移，指示器错位');
   }
+
+  // 分组收起后，菜单项只是被 0fr 裁掉，offsetHeight 仍然有值。
+  // 不判断「组是否展开」，指示器会画在看不见的项上，变成一块空的蓝条。
+  const core = fs.readFileSync(path.join(WEB, 'core.js'), 'utf8');
+  if (/is-open'\)\)/.test(core) && /groupClosed\(active\)/.test(core)) {
+    pass('分组收起时隐藏选中底板，不会留下空蓝条');
+  } else {
+    fail('syncNav 要判断所在分组是否展开，否则收起分组后选中底板会悬空');
+  }
+  if (/groupOf\(App\.route\) === name\) return/.test(core)) {
+    pass('当前页所在分组不允许收起，避免看不到自己在哪');
+  } else {
+    fail('当前页所在分组应禁止收起');
+  }
 }
 
-console.log('\n========== 检查结束 ==========');
-console.log(failed ? `发现 ${failed} 个问题` : '全部通过');
+console.log('\n========== 检查结束 ==========');console.log(failed ? `发现 ${failed} 个问题` : '全部通过');
 console.log('');
 process.exit(failed ? 1 : 0);

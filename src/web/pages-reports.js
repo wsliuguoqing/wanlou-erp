@@ -3,38 +3,70 @@
 
 /* ==================== 首页看板 ==================== */
 page('dashboard', () => {
-  const inv = BaseState.inv;
   const showCost = can('cost.view');
+  const note = {
+    sales: '你只能看到自己负责的客户和单据，成本和利润对你不可见。',
+    purchaser: '你负责采购与供应商，销售价格与利润对你不可见。',
+    finance: '你可以查看全部单据和利润报表，并登记收付款。',
+    manager: '你可以审核单据并查看全部经营数据。',
+    admin: '你可以审核单据并查看全部经营数据。'
+  }[App.user.role] || '';
   return `
-    <h1 class="pg">首页看板</h1>
-    <p class="pg-sub">${esc(App.user.name)}，欢迎回来。今天是 ${todayStr()}</p>
-    <div class="banner">
-      <b>当前身份：${ROLE_NAME[App.user.role] || App.user.role}</b>
-      ${App.user.role === 'sales' ? '— 你只能看到自己负责的客户和单据，成本和利润对你不可见。' : ''}
-      ${App.user.role === 'purchaser' ? '— 你负责采购与供应商，销售价格与利润对你不可见。' : ''}
-      ${App.user.role === 'finance' ? '— 你可以查看全部单据和利润报表，并登记收付款。' : ''}
-      ${['manager', 'admin'].includes(App.user.role) ? '— 你可以审核单据并查看全部经营数据。' : ''}
+    <div class="hero">
+      <div class="hero-l">
+        <div class="hero-eyebrow"><i></i>${dateCn()}</div>
+        <h1>${greetCn()}，${esc(App.user.name)}</h1>
+        <p class="hero-sub"><b>当前身份：${ROLE_NAME[App.user.role] || App.user.role}</b>${note ? ' — ' + note : ''}</p>
+        <div class="hero-acts">
+          ${can('outbound.create') ? '<button class="hero-btn solid" onclick="go(\'out\');setTimeout(()=>openDocForm(\'out\'),300)">开一张出库单</button>' : ''}
+          ${can('inbound.create') ? '<button class="hero-btn" onclick="go(\'in\');setTimeout(()=>openDocForm(\'in\'),300)">开一张入库单</button>' : ''}
+          <button class="hero-btn" onclick="go('inventory')">查库存</button>
+          ${can('report.carryover') ? '<button class="hero-btn" onclick="go(\'carryover\')">看待结转利润</button>' : ''}
+        </div>
+      </div>
+      <div class="hero-art"><img src="/logo-mark-white.png" alt=""></div>
     </div>
 
     <div class="stats">
-      <div class="stat clickable" onclick="viewPendingDocs()" style="cursor:pointer" title="点击查看待审核单据列表">
+      <div class="stat is-pending" onclick="viewPendingDocs()" style="cursor:pointer" title="点击查看待审核单据列表">
+        <div class="stat-ico">${svg('clock')}</div>
         <div class="stat-label">待审核单据</div>
         <div class="stat-val" id="kpi-pending">—</div>
         <div class="stat-sub">需要你处理</div>
       </div>
-      <div class="stat"><div class="stat-label">本月出库金额</div><div class="stat-val green" id="kpi-out">—</div><div class="stat-sub">已审核</div></div>
-      ${can('ar.view') ? `<div class="stat"><div class="stat-label">应收账款余额</div><div class="stat-val" id="kpi-ar">—</div><div class="stat-sub">客户未结清</div></div>` : ''}
-      ${can('ap.view') ? `<div class="stat"><div class="stat-label">应付账款余额</div><div class="stat-val" id="kpi-ap">—</div><div class="stat-sub">欠供应商</div></div>` : ''}
-      ${showCost ? `<div class="stat"><div class="stat-label">本月毛利</div><div class="stat-val green" id="kpi-profit">—</div><div class="stat-sub">出库减去成本</div></div>` : ''}
+      <div class="stat is-out">
+        <div class="stat-ico">${svg('out')}</div>
+        <div class="stat-label">本月出库金额</div>
+        <div class="stat-val" id="kpi-out">—</div>
+        <div class="stat-sub">已审核</div>
+      </div>
+      ${can('ar.view') ? `<div class="stat is-ar"><div class="stat-ico">${svg('cash')}</div>
+        <div class="stat-label">应收账款余额</div><div class="stat-val" id="kpi-ar">—</div>
+        <div class="stat-sub">客户未结清</div></div>` : ''}
+      ${can('ap.view') ? `<div class="stat is-ap"><div class="stat-ico">${svg('wallet')}</div>
+        <div class="stat-label">应付账款余额</div><div class="stat-val" id="kpi-ap">—</div>
+        <div class="stat-sub">欠供应商</div></div>` : ''}
+      ${showCost ? `<div class="stat is-profit"><div class="stat-ico">${svg('trend')}</div>
+        <div class="stat-label">本月毛利</div><div class="stat-val green" id="kpi-profit">—</div>
+        <div class="stat-sub">出库减去成本</div></div>` : ''}
     </div>
 
-    <div class="card pad">
-      <div class="sec">快捷入口</div>
-      <div class="bar" style="margin-bottom:0">
-        ${can('outbound.create') ? '<button class="btn primary" onclick="go(\'out\');setTimeout(()=>openDocForm(\'out\'),300)">开一张出库单</button>' : ''}
-        ${can('inbound.create') ? '<button class="btn" onclick="go(\'in\');setTimeout(()=>openDocForm(\'in\'),300)">开一张入库单</button>' : ''}
-        <button class="btn" onclick="go('inventory')">查库存</button>
-        ${can('report.carryover') ? '<button class="btn" onclick="go(\'carryover\')">看待结转利润</button>' : ''}
+    <div class="dash-cols">
+      <div class="card pad">
+        <div class="sec">待你审核的单据</div>
+        <div id="dash-todo" class="todo-list"><div class="empty" style="padding:26px">正在读取…</div></div>
+      </div>
+
+      <div class="card pad">
+        <div class="sec">常用入口</div>
+        <div class="quick-list">
+          ${can('quote.view') ? `<button class="quick" onclick="go('quote')"><span class="quick-ico">${svg('quote')}</span><b>报价单</b><em>›</em></button>` : ''}
+          ${can('contract.view') ? `<button class="quick" onclick="go('contract')"><span class="quick-ico">${svg('contract')}</span><b>合同签章</b><em>›</em></button>` : ''}
+          ${can('payment.receive') || can('payment.pay') ? `<button class="quick" onclick="go('payments')"><span class="quick-ico">${svg('payment')}</span><b>收付款流水</b><em>›</em></button>` : ''}
+          ${can('customer.view') ? `<button class="quick" onclick="go('customers')"><span class="quick-ico">${svg('customer')}</span><b>客户管理</b><em>›</em></button>` : ''}
+          ${can('material.view') ? `<button class="quick" onclick="go('materials')"><span class="quick-ico">${svg('material')}</span><b>物料档案</b><em>›</em></button>` : ''}
+          ${can('report.summary') ? `<button class="quick" onclick="go('summary')"><span class="quick-ico">${svg('summary')}</span><b>经营汇总</b><em>›</em></button>` : ''}
+        </div>
       </div>
     </div>`;
 });
@@ -43,12 +75,14 @@ page('dashboard').afterRender = async () => {
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   try {
     const tasks = [];
-    if (can('outbound.view')) tasks.push(api('/docs/out?status=pending&from=&to=').then(d => d.list.length).catch(() => 0));
-    else tasks.push(Promise.resolve(0));
-    if (can('inbound.view')) tasks.push(api('/docs/in?status=pending&from=&to=').then(d => d.list.length).catch(() => 0));
-    else tasks.push(Promise.resolve(0));
+    if (can('outbound.view')) tasks.push(api('/docs/out?status=pending&from=&to=').then(d => d.list).catch(() => []));
+    else tasks.push(Promise.resolve([]));
+    if (can('inbound.view')) tasks.push(api('/docs/in?status=pending&from=&to=').then(d => d.list).catch(() => []));
+    else tasks.push(Promise.resolve([]));
     const [outPending, inPending] = await Promise.all(tasks);
-    set('kpi-pending', String(outPending + inPending));
+    set('kpi-pending', String(outPending.length + inPending.length));
+    renderDashTodo([...outPending.map(d => ({ ...d, _k: 'out', _t: '出库' })),
+                    ...inPending.map(d => ({ ...d, _k: 'in', _t: '入库' }))]);
 
     if (can('outbound.view')) {
       const outs = await api(`/docs/out?from=${monthStart()}&to=${todayStr()}&status=approved`);
@@ -68,6 +102,27 @@ page('dashboard').afterRender = async () => {
     }
   } catch (e) { /* 看板容错，不打断 */ }
 };
+
+/* 看板上的待办清单：点一行直接打开单据，不用先跳到列表再找 */
+function renderDashTodo(list) {
+  const box = document.getElementById('dash-todo');
+  if (!box) return;
+  if (!list.length) {
+    box.innerHTML = '<div class="todo-none"><span class="todo-ok">✓</span>没有待审核的单据，手头的单都处理完了。</div>';
+    return;
+  }
+  list.sort((a, b) => String(b.doc_date || '').localeCompare(String(a.doc_date || '')));
+  box.innerHTML = list.slice(0, 6).map(d => `
+    <button class="todo" onclick="openDocDetail('${d._k}', ${d.id})">
+      <span class="todo-tag ${d._k}">${d._t}</span>
+      <b class="mono">${esc(d.sn)}</b>
+      <span class="todo-p">${esc(d.partner_name || '')}</span>
+      <span class="todo-d num">${esc(d.doc_date || '')}</span>
+      <span class="todo-a num">¥${money(d.total_amount)}</span>
+      <span class="todo-go">查看 ›</span>
+    </button>`).join('')
+    + (list.length > 6 ? `<div class="todo-more">还有 ${list.length - 6} 张，去单据列表看全部</div>` : '');
+}
 
 /* ==================== 待结转库存清单 ==================== */
 const RepState = { carryover: null, summary: null, profit: null, receivable: null, payable: null };

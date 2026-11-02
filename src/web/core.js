@@ -49,6 +49,19 @@ const todayStr = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const monthStart = () => todayStr().slice(0, 8) + '01';
+/* 看板顶部用：2026 年 11 月 2 日 · 星期一 */
+const WEEKDAY_CN = ['日', '一', '二', '三', '四', '五', '六'];
+const dateCn = (d = new Date()) =>
+  `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 · 星期${WEEKDAY_CN[d.getDay()]}`;
+const greetCn = (d = new Date()) => {
+  const h = d.getHours();
+  if (h < 6) return '夜深了';
+  if (h < 9) return '早上好';
+  if (h < 12) return '上午好';
+  if (h < 14) return '中午好';
+  if (h < 18) return '下午好';
+  return '晚上好';
+};
 
 /* ---------------- 提示 ---------------- */
 function toast(msg, type = '') {
@@ -75,6 +88,8 @@ function openDialog({ title, body, footer, size = '', onMount }) {
       </div>
     </div>`;
   if (onMount) onMount(root);
+  fitTables(root);
+  watchTables();
   const first = root.querySelector('input:not([type=hidden]),select,textarea');
   if (first) setTimeout(() => first.focus(), 40);
 }
@@ -137,7 +152,8 @@ function promptDialog({ title, label, value = '', multiline = false, onOk }) {
 const ICONS = {
   dot: '<circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
-  fold: '<path d="M15 6l-6 6 6 6"/><path d="M20 4.5v15"/>',
+  fold: '<path d="M17.5 6l-6 6 6 6"/><path d="M11 6l-6 6 6 6"/>',
+  unfold: '<path d="M6.5 6l6 6-6 6"/><path d="M13 6l6 6-6 6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   logout: '<path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h9"/>',
   dashboard: '<rect x="3.2" y="3.2" width="7.2" height="7.2" rx="1.6"/><rect x="13.6" y="3.2" width="7.2" height="7.2" rx="1.6"/><rect x="3.2" y="13.6" width="7.2" height="7.2" rx="1.6"/><rect x="13.6" y="13.6" width="7.2" height="7.2" rx="1.6"/>',
@@ -166,7 +182,12 @@ const ICONS = {
   role: '<path d="M12 3.2l7 3v5.4c0 4.3-2.9 7.7-7 9.4-4.1-1.7-7-5.1-7-9.4V6.2z"/><path d="M9.4 11.8l1.9 1.9 3.5-3.5"/>',
   oplog: '<path d="M5.2 4h10.4l3.2 3.2V20H5.2z"/><path d="M8.4 9.2h7.2M8.4 13h7.2M8.4 16.8h4.4"/>',
   setting: '<circle cx="12" cy="12" r="3"/><path d="M19.2 14.6a1.6 1.6 0 00.3 1.8l.1.1a1.9 1.9 0 11-2.7 2.7l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5v.2a1.9 1.9 0 11-3.8 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a1.9 1.9 0 11-2.7-2.7l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3.2a1.9 1.9 0 110-3.8h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a1.9 1.9 0 112.7-2.7l.1.1a1.6 1.6 0 001.8.3h.1a1.6 1.6 0 001-1.5V3.2a1.9 1.9 0 113.8 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a1.9 1.9 0 112.7 2.7l-.1.1a1.6 1.6 0 00-.3 1.8v.1a1.6 1.6 0 001.5 1h.2a1.9 1.9 0 110 3.8h-.1a1.6 1.6 0 00-1.5 1z"/>',
-  me: '<circle cx="12" cy="12" r="8.8"/><circle cx="12" cy="9.6" r="2.6"/><path d="M6.9 18.2a6 6 0 0110.2 0"/>'
+  me: '<circle cx="12" cy="12" r="8.8"/><circle cx="12" cy="9.6" r="2.6"/><path d="M6.9 18.2a6 6 0 0110.2 0"/>',
+  /* 看板指标卡用的小图标 */
+  clock: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3.2 1.8"/>',
+  cash: '<path d="M3.2 8.2h13.4a2 2 0 012 2v6.6a2 2 0 01-2 2H5.2a2 2 0 01-2-2z"/><path d="M3.2 8.2V6.6a2 2 0 012-2h9"/><circle cx="13" cy="13.5" r="1.3"/>',
+  wallet: '<rect x="3" y="6.4" width="18" height="12" rx="2.4"/><path d="M3 11h18"/><path d="M6.6 15h3.2"/>',
+  trend: '<path d="M3.4 17l5.8-5.8 3.6 3.6 7.4-7.4"/><path d="M14.8 7.4h5.4V12.8"/>'
 };
 
 function svg(name, cls) {
@@ -308,8 +329,24 @@ const Nav = {
     this.collapsed = !this.collapsed;
     const shell = document.getElementById('shell');
     if (shell) shell.classList.toggle('nav-mini', this.collapsed);
+    // 按钮图标和提示跟着换：收起后是「展开」，否则用户找不到回来的路
+    try {
+      const btn = shell && shell.querySelector ? shell.querySelector('.brand-fold') : null;
+      if (btn) {
+        btn.innerHTML = svg(this.collapsed ? 'unfold' : 'fold');
+        const tip = this.collapsed ? '展开菜单' : '收起菜单，给内容腾地方';
+        btn.title = tip;
+        if (btn.setAttribute) { btn.setAttribute('aria-label', this.collapsed ? '展开菜单' : '收起菜单'); }
+      }
+      const logo = shell && shell.querySelector ? shell.querySelector('.brand-logo') : null;
+      if (logo && logo.setAttribute) {
+        logo.title = this.collapsed ? '展开菜单' : '河南万楼商贸有限公司';
+        if (this.collapsed) logo.setAttribute('onclick', 'navToggle()');
+        else logo.removeAttribute('onclick');
+      }
+    } catch { /* 测试环境的假 DOM 没有这些方法，忽略 */ }
     this.save();
-    setTimeout(syncNav, 260);   // 等宽度动画走完再量位置
+    setTimeout(syncNav, 280);   // 等宽度动画走完再量位置
   },
 
   group(btn) {
@@ -317,6 +354,8 @@ const Nav = {
     if (!box) return;
     const name = box.getAttribute('data-g');
     const open = !box.classList.contains('is-open');
+    // 当前页所在的组不许收起：收起来就看不到自己在哪一页了
+    if (!open && groupOf(App.route) === name) return;
     box.classList.toggle('is-open', open);
     if (btn.setAttribute) btn.setAttribute('aria-expanded', String(open));
     this.open[name] = open;
@@ -393,9 +432,17 @@ function syncNav() {
     if (on) active = a;
   }
 
+  /* 所在分组被收起时，菜单项只是被 0fr 裁掉，offsetHeight 仍有值。
+     不判断这一条，指示器就会画在一条看不见的项上，变成一块空的蓝条。 */
+  const groupClosed = (el) => {
+    const g = el.closest ? el.closest('.nav-group') : null;
+    return !!(g && g.classList && !g.classList.contains('is-open'));
+  };
+  const shown = active && active.offsetParent !== null && active.offsetHeight > 0 && !groupClosed(active);
+
   const ind = document.getElementById('nav-ind');
   if (ind && ind.style) {
-    if (active && active.offsetParent !== null) {
+    if (shown) {
       const put = () => {
         ind.style.height = active.offsetHeight + 'px';
         ind.style.transform = 'translateY(' + active.offsetTop + 'px)';
@@ -621,6 +668,8 @@ function renderPage() {
   el.innerHTML = pageFn();
   if (el.classList) el.classList.add('page-enter');
   if (pageFn.afterRender) pageFn.afterRender();
+  fitTables();
+  watchTables();
 
   syncNav();
   const crumb = document.getElementById('crumb');
@@ -658,9 +707,13 @@ function render() {
       <div class="nav-scrim" onclick="navDrawerClose()"></div>
       <aside class="side" id="side">
         <div class="brand">
-          <span class="brand-logo">万</span>
+          <span class="brand-logo" role="img" aria-label="河南万楼商贸有限公司"
+                title="${Nav.collapsed ? '展开菜单' : '河南万楼商贸有限公司'}"
+                ${Nav.collapsed ? 'onclick="navToggle()"' : ''}></span>
           <div class="brand-t"><b>万楼进销存</b><small>河南万楼商贸有限公司</small></div>
-          <button class="brand-fold" onclick="navToggle()" title="收起菜单，给内容腾地方">${svg('fold')}</button>
+          <button class="brand-fold" onclick="navToggle()"
+                  aria-label="${Nav.collapsed ? '展开菜单' : '收起菜单'}"
+                  title="${Nav.collapsed ? '展开菜单' : '收起菜单，给内容腾地方'}">${svg(Nav.collapsed ? 'unfold' : 'fold')}</button>
           <button class="brand-x" onclick="navDrawerClose()" aria-label="收起菜单">×</button>
         </div>
         <button class="nav-search" onclick="paletteShow()" title="搜索功能（Ctrl + K）">
@@ -705,6 +758,8 @@ function render() {
   if (box && box.addEventListener) box.addEventListener('scroll', updateNavFade, { passive: true });
   navIndInit = false;
   syncNav();
+  fitTables();
+  watchTables();
   document.title = title.label + ' · 万楼进销存';
 }
 
@@ -874,6 +929,212 @@ function tableWrap(headers, rows, emptyText = '暂无数据') {
     <thead><tr>${headers.map(h => `<th class="${h.r ? 'r' : ''}">${h.label}</th>`).join('')}</tr></thead>
     <tbody>${rows.join('')}</tbody>
   </table></div>`;
+}
+
+/* ---------------- 表格自适应 ---------------- */
+/* 字号放大后，十几个列的列表在 1366 宽的屏上会顶出容器，要往右拖才看得到「操作」列。
+   渲染完量一次：放得下就保持内容自然宽度；放不下就收窄。
+   收窄不是一刀切等比：日期、金额这类截了就废的列不许动，优先压单号、客户名这类
+   可以省略的长文本（悬停有 title 看全文），实在不够再动中等列，最后才轮到它们。
+   打印预览按 A4 纸宽排版，不参与收窄。 */
+const FIT_SKIP = '.a4-preview,.a4,.no-fit';   // A4 打印预览、导出模板不压
+const FIT_RIGID = /日期|时间|金额|数量|单价|成本|毛利|余额|合计|税率|折扣|状态/;   // 0 档：截了就没法用
+const FIT_MID = /结算|操作|备注|来源|单位|仓库|方式|类型/;                     // 1 档：宁可窄一点
+const FIT_ID = /单号|编号|编码/;      // 单号类：认单据全靠它，得留够宽度
+const FIT_NAME = /名称$|品名$|^(客户|供应商|物料|商品|产品)$/;   // 主体名称：认人认货全靠它
+const FIT_MIN = 58;      // 普通列最窄像素
+const FIT_MIN_MID = 76;  // 中等列最窄
+const FIT_MIN_ID = 112;  // 单号列最窄，窄了就成了 CKADMIN-I，认不出是哪张单
+const FIT_MIN_NAME = 92; // 名称列最窄，至少要看出是哪家客户、哪个物料
+const FIT_MIN_ACT = 92;  // 操作列塞了两个按钮时的最窄宽度
+const FIT_TIER0_COMPACT = 84;   // 退让一档时，日期/金额这类列允许压到这里
+const FIT_HARD = 50;     // 最后兜底：所有列都退到这一步，宁可截断也不要横向滚动
+
+/** 列的重要程度：0 不许截，1 少截一点，2 优先压缩 */
+function fitTier(th) {
+  if (th.classList.contains('r')) return 0;          // 右对齐的都是数字
+  const t = (th.textContent || '').trim();
+  if (FIT_RIGID.test(t)) return 0;
+  if (FIT_ID.test(t) || FIT_NAME.test(t) || FIT_MID.test(t)) return 1;
+  return 2;
+}
+
+/** 这一列至少要留多宽 */
+function fitBase(th, tier, nat) {
+  const t = (th.textContent || '').trim();
+  if (tier === 0) return nat;
+  if (FIT_ID.test(t)) return FIT_MIN_ID;
+  if (FIT_NAME.test(t)) return FIT_MIN_NAME;
+  return tier === 1 ? FIT_MIN_MID : FIT_MIN;
+}
+
+function fitTable(t) {
+  const host = t.parentElement;
+  if (!host || !host.clientWidth) return;
+  if (t.closest && t.closest(FIT_SKIP)) return;
+
+  const cs = getComputedStyle(host);
+  const av = Math.floor(host.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0));
+  if (av < 160) return;                       // 容器太窄（抽屉、手机端），交给横向滚动
+
+  // 同宽、同数据量过一遍就够，避免观察器反复触发重复测量
+  const rows = t.tBodies && t.tBodies[0] ? t.tBodies[0].rows.length : 0;
+  const sig = av + ':' + rows + ':' + (t.textContent || '').length;
+  if (t.dataset && t.dataset.fitSig === sig) return;
+
+  // 先还原自然布局再量，保证反复调用结果一致
+  const oldCg = t.querySelector('colgroup.fit');
+  if (oldCg) oldCg.remove();
+  t.style.tableLayout = '';
+  t.style.width = '';
+  if (t.classList) { t.classList.remove('fit-tight'); t.classList.remove('has-fit'); }
+
+  const head = t.tHead && t.tHead.rows.length ? t.tHead.rows[t.tHead.rows.length - 1] : null;
+  if (!head) return;
+  const ths = [...head.cells];
+  if (ths.length < 3) return;                                     // 三列以内怎么都放得下
+  if (ths.some(th => th.colSpan > 1 || th.rowSpan > 1)) return;   // 表头有合并，列对不上
+
+  const total = Math.ceil(t.getBoundingClientRect().width);
+  if (total <= av + 1) { if (t.dataset) t.dataset.fitSig = sig; return; }   // 本来就放得下
+
+  const nat = ths.map(th => Math.round(th.getBoundingClientRect().width));
+  const tiers = ths.map(fitTier);
+  /* 最窄宽度不低于表头文字本身，否则表头会被截成「客户…」。
+     注意不能用 th.scrollWidth：自动布局下表头宽度就等于列宽，量不出「文字本来多宽」 */
+  const range = document.createRange();
+  const headW = ths.map(th => {
+    try {
+      range.selectNodeContents(th);
+      return Math.ceil(range.getBoundingClientRect().width) + 26;   // + 左右内边距
+    } catch { return 0; }
+  });
+  // 一格里挤了两个按钮的操作列，得留出按钮的宽度，不然点都点不到
+  const bodyRows = t.tBodies && t.tBodies[0] ? [...t.tBodies[0].rows] : [];
+  const multiBtn = ths.map((th, i) => bodyRows.some(r => r.cells[i] && r.cells[i].querySelectorAll('.btn').length > 1));
+
+  /* 三级退让，能保住多少是多少：先按档位正常收；不行把各档下限再降一档继续按档位收；
+     还不行才让表头折行、所有列一起等比缩（宁可截断也不横向滚动）。 */
+  const sumOf = (arr) => arr.reduce((a, b) => a + b, 0);
+  const presetNormal = ths.map((th, i) => Math.min(nat[i],
+    Math.max(fitBase(th, tiers[i], nat[i]), headW[i], multiBtn[i] ? FIT_MIN_ACT : 0)));
+  const presetTight = ths.map((th, i) => {
+    const tier = tiers[i];
+    const base = tier === 0 ? Math.min(nat[i], FIT_TIER0_COMPACT)
+      : tier === 1 ? FIT_MIN_MID - 4 : FIT_HARD;
+    // 表头允许折两行，就不用为单行表头占那么宽
+    return Math.min(nat[i], Math.max(base, Math.ceil(headW[i] / 2) + 6, multiBtn[i] ? FIT_MIN_ACT - 8 : 0));
+  });
+  const presetHard = ths.map((th, i) => {
+    const name = (th.textContent || '').trim();
+    // 兜底也不亏待认人认货的列，宽度从数字列里匀
+    const base = multiBtn[i] ? FIT_MIN_ACT - 8
+      : FIT_ID.test(name) ? 92
+        : FIT_NAME.test(name) ? 76
+          : FIT_HARD;
+    return Math.min(nat[i], Math.max(base, Math.ceil(headW[i] / 2) + 6));
+  });
+
+  let floors = presetNormal, tight = false;
+  if (sumOf(floors) >= av) {
+    floors = presetTight; tight = true;
+    if (sumOf(floors) >= av) {
+      floors = presetHard;
+      if (sumOf(floors) >= av) {          // 实在太窄（手机），交给 .tw 横滚
+        if (t.dataset) t.dataset.fitSig = sig;
+        return;
+      }
+    }
+  }
+
+  // 让出宽度：把 idx 这些列按各自余量比例往回收，收到最窄为止
+  const widths = nat.slice();
+  const sumW = () => widths.reduce((a, b) => a + b, 0);
+  const giveBack = (idx) => {
+    const need = sumW() - av;
+    if (need <= 0) return;
+    const slack = idx.map(i => Math.max(0, widths[i] - floors[i]));
+    const totalSlack = slack.reduce((a, b) => a + b, 0);
+    if (!totalSlack) return;
+    const take = Math.min(need, totalSlack);
+    idx.forEach((i, k) => {
+      widths[i] = Math.max(floors[i], widths[i] - Math.round((slack[k] * take) / totalSlack));
+    });
+  };
+  if (floors === presetHard) {
+    giveBack(widths.map((_, i) => i));          // 兜底档：不分档，所有列一起按比例缩，宽列多让
+  } else {
+    // 先压 2 档，不够再压 1 档，最后才动不许截的列
+    for (const tier of [2, 1, 0]) giveBack(tiers.map((v, i) => (v === tier ? i : -1)).filter(i => i >= 0));
+  }
+  // 取整误差落到最宽那列，保证刚好填满、不超出
+  const diff = av - sumW();
+  if (diff > 0) {
+    const wide = widths.indexOf(Math.max(...widths));
+    widths[wide] += diff;
+  } else if (diff < 0) {
+    const wide = widths.indexOf(Math.max(...widths));
+    widths[wide] = Math.max(floors[wide], widths[wide] + diff);
+  }
+
+  const cg = document.createElement('colgroup');
+  cg.className = 'fit';
+  widths.forEach(w => {
+    const col = document.createElement('col');
+    col.style.width = w + 'px';
+    cg.appendChild(col);
+  });
+  t.insertBefore(cg, t.firstChild);
+  t.style.tableLayout = 'fixed';
+  t.style.width = '100%';
+  if (t.classList) t.classList.add('has-fit');
+  if (tight) {
+    t.classList.add('fit-tight');
+    // 一格两个按钮的，允许竖着排，别横着被裁掉一半点不到
+    [...t.querySelectorAll('td')].forEach(c => {
+      if (c.querySelectorAll('.btn').length > 1 && c.classList) c.classList.add('acts');
+    });
+  }
+
+  // 收窄后看不全的单元格补 title，悬停可看全文
+  [...t.querySelectorAll('td')].forEach(c => {
+    if (c.querySelector('input,select,textarea,button')) return;
+    const clipped = c.scrollWidth > c.clientWidth + 1;
+    // 真溢出的纯文字才给省略号：带标签、按钮的硬裁，不然整块内容会被「…」顶掉
+    const atomic = c.querySelector('.tag,.btn,img,svg,canvas');
+    if (c.classList) c.classList.toggle('ell', !atomic && clipped);
+    if (clipped && !c.title) {
+      c.title = (c.textContent || '').replace(/\s+/g, ' ').trim();
+      c.dataset.fitTip = '1';
+    } else if (!clipped && c.dataset && c.dataset.fitTip) {
+      c.removeAttribute('title');
+      delete c.dataset.fitTip;
+    }
+  });
+  if (t.dataset) t.dataset.fitSig = sig;
+}
+
+function fitTables(root) {
+  if (typeof getComputedStyle !== 'function') return;   // 静态测试的假 DOM 里没有布局
+  const scope = root || document;
+  if (!scope.querySelectorAll) return;
+  scope.querySelectorAll('table').forEach(t => {
+    try { fitTable(t); } catch { /* 单个表格出问题不影响其它 */ }
+  });
+}
+
+/* 列表数据是异步回来再重画 innerHTML 的，用观察器兜住，不用每个页面各自记着调用 */
+let fitTimer = 0;
+function fitTablesSoon() {
+  clearTimeout(fitTimer);
+  fitTimer = setTimeout(() => fitTables(), 80);
+}
+function watchTables() {
+  if (watchTables.done) return;
+  if (typeof MutationObserver !== 'function' || !document.body) return;
+  watchTables.done = true;
+  new MutationObserver(fitTablesSoon).observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('resize', fitTablesSoon);
 }
 
 /* ---------------- 分页 ---------------- */
