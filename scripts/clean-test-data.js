@@ -43,7 +43,9 @@ async function api(p, method = 'GET', body) {
   const TS = "'%[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'";
   const isTestName = `(name LIKE '%测试%' OR name LIKE '%同单%' OR name GLOB ${TS})`;
 
-  const whs = db.prepare(`SELECT id,name FROM warehouses WHERE ${isTestName} OR name LIKE '%校验%'`).all();
+  // 仓库额外认「校验」「新功能」：new-features-test 建的仓叫「新功能仓+时间戳」，
+  // 时间戳规则偶尔匹配不到（比如名字被手工改过），这里直接按关键字兜住。
+  const whs = db.prepare(`SELECT id,name FROM warehouses WHERE ${isTestName} OR name LIKE '%校验%' OR name LIKE '%新功能%'`).all();
   const custs = db.prepare(`SELECT id,code,name FROM customers WHERE ${isTestName}`).all();
   const sups = db.prepare(`SELECT id,code,name FROM suppliers WHERE ${isTestName}`).all();
   const mats = db.prepare(`SELECT id,code,name FROM materials WHERE ${isTestName}`).all();
@@ -105,8 +107,13 @@ async function api(p, method = 'GET', body) {
   // 2. 删除（先做一次热备份，误删可回退）
   const backupDir = path.join(__dirname, '..', 'data', 'backup');
   fs.mkdirSync(backupDir, { recursive: true });
-  const stamp = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 16).replace(/[-:T]/g, '');
-  const bakFile = path.join(backupDir, `wanlou-before-clean-${stamp}.db`);
+  // 精确到秒，且同名时加序号：VACUUM INTO 目标已存在会直接报
+  // 「output file already exists」，同一分钟内跑两次就卡在备份这一步
+  const stamp = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19).replace(/[-:T]/g, '');
+  let bakFile = path.join(backupDir, `wanlou-before-clean-${stamp}.db`);
+  for (let i = 2; fs.existsSync(bakFile); i++) {
+    bakFile = path.join(backupDir, `wanlou-before-clean-${stamp}-${i}.db`);
+  }
   db.exec(`VACUUM INTO '${bakFile.replace(/'/g, "''")}'`);
   console.log(`  已备份：${path.relative(path.join(__dirname, '..'), bakFile)}`);
 

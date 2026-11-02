@@ -171,7 +171,8 @@ const MENU = [
     { key: 'summary', label: '进销存汇总', perm: 'report.summary' },
     { key: 'profit', label: '经营分析', perm: 'report.profit' },
     { key: 'receivable', label: '应收账款', perm: 'ar.view' },
-    { key: 'payable', label: '应付账款', perm: 'ap.view' }
+    { key: 'payable', label: '应付账款', perm: 'ap.view' },
+    { key: 'payments', label: '收付款流水', perm: 'payment.receive' }
   ]},
   { group: '系统', items: [
     { key: 'users', label: '员工管理', perm: 'user.manage' },

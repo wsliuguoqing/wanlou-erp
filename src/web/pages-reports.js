@@ -317,6 +317,160 @@ async function loadPayable() {
   } catch (e) { toast(e.message, 'err'); }
 }
 
+/* ==================== 收付款流水 ==================== */
+/* 财务对账用：按日期、往来单位、方式、单号/备注筛，逐笔能看到核销到哪张单。
+   收款挂客户、付款挂供应商，两张表主键会撞车，所以按类型切换数据源。 */
+const PAY_METHODS = ['银行转账', '现金', '微信', '支付宝', '承兑汇票'];
+const PAY_DOC_NAME = { OUT: '出库单', SRET: '销售退货', IN: '入库单', PRET: '采购退货' };
+
+page('payments', () => {
+  const st = RepState.payments || {};
+  const type = filterState('payments').type || 'receive';
+  const f = filterState('payments');
+  const list = st.list || [];
+  const isReceive = type === 'receive';
+  const word = isReceive ? '收款' : '付款';
+  const partnerWord = isReceive ? '客户' : '供应商';
+
+  const rows = list.map(p => {
+    const first = (p.docs || [])[0];
+    const docText = !first ? '<span class="hint">未关联单据</span>'
+      : `${esc(first.sn)}${p.docs.length > 1 ? ` <span class="tag">等 ${p.docs.length} 张</span>` : ''}`;
+    return `<tr>
+      <td class="num">${esc(p.pay_date)}</td>
+      <td>${esc(p.partner_name || '')}</td>
+      <td><span class="tag info">${esc(p.method || '')}</span></td>
+      <td class="r num"><b>${money(p.amount)}</b></td>
+      <td class="mono">${docText}</td>
+      <td>${esc(p.operator || '')}</td>
+      <td class="hint">${esc(p.remark || '')}</td>
+      <td class="r"><button class="btn sm" onclick="openPayDetail(${p.id})">明细</button></td>
+    </tr>`;
+  });
+
+  const tabBtn = (t, label) => {
+    const perm = t === 'receive' ? 'payment.receive' : 'payment.pay';
+    if (!can(perm)) return '';
+    return `<button class="btn ${type === t ? 'primary' : ''}" onclick="switchPayType('${t}')">${label}</button>`;
+  };
+
+  return `
+    <h1 class="pg">收付款流水</h1>
+    <p class="pg-sub">每一笔${word}的登记记录，可追到核销的${isReceive ? '出库' : '入库'}单据</p>
+    <div class="bar">
+      ${tabBtn('receive', '收款')}${tabBtn('pay', '付款')}
+      <span style="width:8px"></span>
+      <input class="inp" type="date" style="width:150px" id="pay-from" value="${esc(f.from || monthStart())}">
+      <span class="hint">至</span>
+      <input class="inp" type="date" style="width:150px" id="pay-to" value="${esc(f.to || todayStr())}">
+      <select class="inp" style="width:180px" id="pay-partner">
+        <option value="">全部${partnerWord}</option>
+        ${(RepState.payPartners || []).map(x => `<option value="${x.id}" ${String(f.partner_id) === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
+      </select>
+      <select class="inp" style="width:130px" id="pay-method-filter">
+        <option value="">全部方式</option>
+        ${PAY_METHODS.map(m => `<option ${f.method === m ? 'selected' : ''}>${m}</option>`).join('')}
+      </select>
+      <input class="inp" style="width:180px" id="pay-kw" value="${esc(f.keyword || '')}" placeholder="单号 / 备注 / 经办人">
+      <button class="btn primary" onclick="loadPayments(true)">查询</button>
+      <button class="btn" onclick="resetPayFilter()">重置</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="stat-label">${word}合计</div><div class="stat-val">${money(st.sum || 0)}</div></div>
+      <div class="stat"><div class="stat-label">笔数</div><div class="stat-val">${st.count || 0}</div></div>
+      <div class="stat"><div class="stat-label">涉及${partnerWord}</div><div class="stat-val">${st.partners || 0}</div></div>
+    </div>
+    <div id="pay-table">
+    ${tableWrap([
+      { label: '日期' }, { label: partnerWord }, { label: '方式' }, { label: '金额', r: 1 },
+      { label: '核销单据' }, { label: '经办人' }, { label: '备注' }, { label: '', r: 1 }
+    ], rows, `所选条件下没有${word}记录`)}
+    </div>
+    <div class="bar">
+      <div class="spacer"></div>
+      <button class="btn" onclick="exportTable('pay-table','${word}流水')">导出 Excel</button>
+    </div>
+    ${pagerBar('payments', st.page, 'loadPayments')}`;
+});
+page('payments').afterRender = () => loadPayments();
+
+/** 收款 / 付款切换：换数据源，往来单位下拉也要跟着换 */
+function switchPayType(t) {
+  setFilter('payments', { type: t, partner_id: '' });
+  RepState.payPartners = null;
+  loadPayments();
+}
+
+function resetPayFilter() {
+  setFilter('payments', {
+    from: monthStart(), to: todayStr(), partner_id: '', method: '', keyword: ''
+  });
+  loadPayments();
+}
+
+async function loadPayments(reset) {
+  const f = filterState('payments');
+  if (!f.type) f.type = 'receive';
+  if (reset) {
+    setFilter('payments', {
+      from: document.getElementById('pay-from')?.value || '',
+      to: document.getElementById('pay-to')?.value || '',
+      partner_id: document.getElementById('pay-partner')?.value || '',
+      method: document.getElementById('pay-method-filter')?.value || '',
+      keyword: document.getElementById('pay-kw')?.value.trim() || ''
+    });
+  }
+  const cur = filterState('payments');
+  try {
+    // 往来单位下拉：按当前类型取客户或供应商全量
+    if (!RepState.payPartners) {
+      const src = cur.type === 'pay' ? '/suppliers?all=1' : '/customers?all=1';
+      RepState.payPartners = (await api(src)).list;
+    }
+    const q = new URLSearchParams({
+      type: cur.type,
+      from: cur.from || '', to: cur.to || '',
+      partner_id: cur.partner_id || '', method: cur.method || '', keyword: cur.keyword || ''
+    }).toString();
+    const d = await api(`/payments?${q}&${pgQuery('payments')}`);
+    RepState.payments = { ...d, type: cur.type };
+    if (App.route === 'payments') document.getElementById('page').innerHTML = PAGES.payments();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/** 单笔明细：这笔钱核销到了哪张单、单据总额多少、还差多少 */
+function openPayDetail(id) {
+  const st = RepState.payments || {};
+  const p = (st.list || []).find(x => x.id === id);
+  if (!p) return;
+  const word = p.type === 'pay' ? '付款' : '收款';
+  const rows = (p.docs || []).map(d => {
+    const rest = Math.max(0, (d.doc_total || 0) - (d.doc_paid || 0));
+    return `<tr>
+      <td class="mono">${esc(d.sn)}</td>
+      <td>${esc(PAY_DOC_NAME[d.doc_type] || d.doc_type || '')}</td>
+      <td class="num">${esc(d.doc_date)}</td>
+      <td class="r num">${money(d.doc_total)}</td>
+      <td class="r num"><b>${money(d.amount)}</b></td>
+      <td class="r num" style="color:${rest > 0.01 ? 'var(--amber)' : ''}">${money(rest)}</td>
+    </tr>`;
+  });
+  openDialog({
+    title: `${word}明细 · ${p.partner_name || ''}`,
+    size: 'lg',
+    body: `
+      <div class="hint" style="margin-bottom:10px;line-height:1.9">
+        ${word}日期 ${esc(p.pay_date)}　金额 <b>${money(p.amount)}</b>　方式 ${esc(p.method || '—')}
+        <br>经办人 ${esc(p.operator || '—')}　登记时间 ${esc(p.created_at || '—')}
+        ${p.remark ? `<br>备注 ${esc(p.remark)}` : ''}
+      </div>
+      ${tableWrap([{ label: '单据号' }, { label: '类型' }, { label: '单据日期' },
+        { label: '单据金额', r: 1 }, { label: '本次核销', r: 1 }, { label: '单据未结', r: 1 }],
+        rows, '这笔款没有关联单据（可能是历史数据）')}`,
+    footer: `<button class="btn" onclick="closeDialog()">关闭</button>`
+  });
+}
+
 /* ==================== 表格导出 Excel（CSV） ==================== */
 function exportTable(containerId, filename) {
   const table = document.querySelector(`#${containerId} table`);

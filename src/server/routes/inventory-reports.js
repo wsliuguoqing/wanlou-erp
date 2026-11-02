@@ -364,23 +364,74 @@ route('GET', '/api/reports/payable', async (ctx) => {
 });
 
 /* ==================== 收付款流水 ==================== */
+/**
+ * 财务对账用：一笔收付款核销到哪张单、哪天、多少钱，全列出来。
+ * 之前只有 type + 分页，财务想查「这个月收了多少、谁还欠着」只能翻单据列表。
+ */
 route('GET', '/api/payments', async (ctx) => {
   const type = ctx.query.type === 'pay' ? 'pay' : 'receive';
   ctx.need(type === 'pay' ? 'payment.pay' : 'payment.receive');
 
-  const total = db.prepare('SELECT COUNT(*) AS n FROM payments WHERE type=?').get(type).n;
-  const pg = clampPage(pageParams(ctx.query), total);
-  const rows = db.prepare(`SELECT p.*, u.name AS operator FROM payments p
-                           LEFT JOIN users u ON u.id=p.created_by
-                           WHERE p.type=? ORDER BY p.id DESC LIMIT ? OFFSET ?`)
-    .all(type, pg.size, pg.offset);
-  const list = rows.map(r => {
-    const partnerName = type === 'receive'
-      ? db.prepare('SELECT name FROM customers WHERE id=?').get(r.partner_id)?.name
-      : db.prepare('SELECT name FROM suppliers WHERE id=?').get(r.partner_id)?.name;
-    return { ...r, partner_name: partnerName || '' };
-  });
-  return { list, page: pageMeta(total, pg) };
+  const { from = '', to = '', partner_id = '', method = '', keyword = '' } = ctx.query;
+  // 计数和列表共用同一段 from/where：users 是主键关联，不会放大行数
+  let where = ' FROM payments p LEFT JOIN users u ON u.id=p.created_by WHERE p.type=?';
+  const args = [type];
+  if (from) { where += ' AND p.pay_date >= ?'; args.push(from); }
+  if (to) { where += ' AND p.pay_date <= ?'; args.push(to); }
+  if (partner_id) { where += ' AND p.partner_id = ?'; args.push(Number(partner_id)); }
+  if (method) { where += ' AND p.method = ?'; args.push(method); }
+  if (keyword) {
+    // 单号/备注/经办人一起搜：财务手上通常只有单号或一句备注
+    where += ` AND (p.remark LIKE ? OR EXISTS (
+      SELECT 1 FROM payment_allocations ka JOIN docs kd ON kd.id=ka.doc_id
+      WHERE ka.payment_id=p.id AND kd.sn LIKE ?) OR EXISTS (
+      SELECT 1 FROM users ku WHERE ku.id=p.created_by AND ku.name LIKE ?))`;
+    args.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
+  }
+
+  const agg = db.prepare('SELECT COUNT(*) AS n, IFNULL(SUM(p.amount),0) AS s, COUNT(DISTINCT p.partner_id) AS pc' + where).get(...args);
+  const pg = clampPage(pageParams(ctx.query), agg.n);
+  const rows = db.prepare(`SELECT p.*, u.name AS operator, u.employee_no AS operator_no${where}
+                           ORDER BY p.pay_date DESC, p.id DESC LIMIT ? OFFSET ?`)
+    .all(...args, pg.size, pg.offset);
+
+  // 往来单位名称：收款挂客户，付款挂供应商，两张表 id 会撞车，必须按类型分开查
+  const names = new Map(
+    db.prepare(`SELECT id,name FROM ${type === 'receive' ? 'customers' : 'suppliers'}`).all()
+      .map(r => [r.id, r.name])
+  );
+
+  // 核销明细：一次查完当前页的单据，避免每行再查一次
+  const allocMap = new Map();
+  if (rows.length) {
+    const ids = rows.map(r => r.id);
+    const allocs = db.prepare(`SELECT a.payment_id, a.amount, d.id AS doc_id, d.sn, d.type AS doc_type,
+                                      d.doc_date, d.total_amount AS doc_total, d.paid_amount AS doc_paid
+                               FROM payment_allocations a LEFT JOIN docs d ON d.id=a.doc_id
+                               WHERE a.payment_id IN (${ids.map(() => '?').join(',')})
+                               ORDER BY a.id`).all(...ids);
+    for (const a of allocs) {
+      if (!allocMap.has(a.payment_id)) allocMap.set(a.payment_id, []);
+      allocMap.get(a.payment_id).push({
+        doc_id: a.doc_id, sn: a.sn || '', doc_type: a.doc_type || '',
+        doc_date: a.doc_date || '', doc_total: round2(a.doc_total || 0),
+        doc_paid: round2(a.doc_paid || 0), amount: round2(a.amount)
+      });
+    }
+  }
+
+  const list = rows.map(r => ({
+    id: r.id, type: r.type, partner_id: r.partner_id,
+    partner_name: names.get(r.partner_id) || '',
+    pay_date: r.pay_date, amount: round2(r.amount), method: r.method || '',
+    remark: r.remark || '', operator: r.operator || '', operator_no: r.operator_no || '',
+    created_at: r.created_at, docs: allocMap.get(r.id) || []
+  }));
+
+  return {
+    list, page: pageMeta(agg.n, pg),
+    sum: round2(agg.s), count: agg.n, partners: agg.pc
+  };
 });
 
 /* ==================== 操作日志 ==================== */
