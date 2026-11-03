@@ -403,6 +403,11 @@ console.log('\n--- 开单弹窗交互 ---\n');
   has(/else if \(typeof renderPage === 'function'\)[\s\S]{0,240}renderPage\(\)/.test(docs),
     '在首页看板审核单据后重画当前页，待办清单和金额同步刷新',
     'loadDocList 在非列表页什么都不刷新，看板审核后数字不变');
+
+  const replenish = fs.readFileSync(path.join(WEB, 'pages-replenish.js'), 'utf8');
+  has(/async function openMaterialCompare[\s\S]{0,900}stack: true/.test(replenish),
+    '入库单里的「比价」也叠在表单上，关掉比价后填好的单据还在',
+    '比价弹窗会销毁正在填写的入库单，关掉后内容全丢');
 }
 
 /* 明细表列对齐：表头有条件列时，每一行都必须渲染同样的单元格数，否则整列左移 */

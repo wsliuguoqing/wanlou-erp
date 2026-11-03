@@ -104,6 +104,9 @@ async function openMaterialCompare(materialId) {
     openDialog({
       title: `${it.name} 供应商比价`,
       size: 'lg',
+      // 这个比价框是从入库单表单里点出来的，必须叠在表单上面：
+      // 否则会把正在填的单子整个销毁，关掉比价后填的内容全没了
+      stack: true,
       body: `${it.prices.length ? tableWrap([{ label: '供应商' }, { label: '单价', r: 1 }, { label: '起订量', r: 1 },
         { label: '交期' }, { label: '生效日期' }, { label: '备注' }], rows, '没有报价') : '<div class="empty">该物料还没有维护供应商价格</div>'}`,
       footer: `<button class="btn" onclick="closeDialog()">关闭</button>
