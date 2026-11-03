@@ -653,6 +653,10 @@ tbody tr:last-child td{border-bottom:none}
 /* 弹窗 */
 .mask{position:fixed;inset:0;background:rgba(8,16,30,.5);backdrop-filter:blur(2px);
   display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px;z-index:100;overflow:auto}
+/* 叠加层（开单表单上再盖一层物料选择器）：颜色更浅，弹窗窄一点、往下挪一点，
+   让人一眼看出是两层——上面是选择器，下面的开单表单还留着原来的内容 */
+.mask.is-stack{z-index:120;background:rgba(8,16,30,.38);padding-top:8vh}
+.mask.is-stack .dialog.lg{width:min(1080px,94vw)}
 .dialog{background:#fff;border-radius:14px;width:min(940px,96vw);
   box-shadow:0 30px 70px rgba(6,14,28,.32);display:flex;flex-direction:column;max-height:88vh;
   animation:dlgIn .18s cubic-bezier(.22,.7,.3,1)}
@@ -677,9 +681,18 @@ tbody tr:last-child td{border-bottom:none}
 .items input:focus,.items select:focus{border-color:var(--brand);background:#fff;outline:none;box-shadow:0 0 0 2px var(--brand-s)}
 .items input.warn{background:#fffaf0;border-color:#e8cf9a}
 .items input.err{background:var(--rust-s);border-color:#dfb3a6}
-.cell-pick{text-align:left;font-size:12.5px;line-height:1.4}
-.cell-pick b{display:block;font-weight:600}
-.cell-pick small{color:var(--muted)}
+/* 物料选择按钮：内容是「名称 + 编码/规格」两行甚至三行，不能套 .btn 的固定 29px 高，
+   否则文字会顶出边框。高度跟着内容走，长名称用省略号收口（悬停看全文）。 */
+.items .pick-cell{display:block;width:100%;height:auto;min-height:34px;padding:6px 9px;
+  text-align:left;white-space:normal;border:1px solid var(--line);border-radius:7px;
+  background:#fff;color:var(--text);font-size:13px;cursor:pointer;line-height:1.45;
+  transition:background .15s,border-color .15s,box-shadow .15s}
+.items .pick-cell:hover{background:#f7faff;border-color:#c9d8ef}
+.items .pick-cell:focus-visible{outline:none;border-color:var(--brand);box-shadow:0 0 0 2px var(--brand-s)}
+.items .pick-cell .hint{display:block;line-height:1.5}
+.cell-pick{display:block;min-width:0;text-align:left;font-size:12.5px;line-height:1.45}
+.cell-pick b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell-pick small{display:block;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hint{font-size:12.5px;color:var(--faint)}
 .hint.warn{color:var(--amber)}
 /* 数量列：输入框与单位同一行；整进零出时两个输入框并排，不用上下小标题，免得把框顶下去 */

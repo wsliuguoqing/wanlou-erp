@@ -140,9 +140,9 @@ function renderQuoteForm() {
   const editable = !QuoteState.editing || ['draft', 'sent'].includes(d.status);
   const itemRows = d.items.map((it, i) => `<tr data-qrow="${i}">
     <td style="width:290px">
-      <button class="btn sm" style="width:100%;text-align:left" onclick="pickQuoteMaterial(${i})">
+      <button class="pick-cell" onclick="pickQuoteMaterial(${i})">
         ${it.material_id
-          ? `<span class="cell-pick"><b>${esc(it.name)}</b><small>${esc([it.model, it.spec].filter(Boolean).join(' · '))} · ${esc(it.unit || '')}</small></span>`
+          ? `<span class="cell-pick"><b title="${esc(it.name)}">${esc(it.name)}</b><small>${esc([it.model, it.spec].filter(Boolean).join(' · '))} · ${esc(it.unit || '')}</small></span>`
           : '<span class="hint">点击搜索物料</span>'}
       </button>
     </td>
@@ -205,14 +205,14 @@ function renderQuoteForm() {
       <textarea class="inp" rows="2" placeholder="如：含税含运费，有效期 30 天"
         oninput="QuoteState.draft.remark=this.value">${esc(d.remark || '')}</textarea></div>`;
 
-  openDialog({
-    title: (QuoteState.editing ? '编辑报价单' : '新建报价单'),
-    size: 'lg',
-    body,
-    footer: `<button class="btn" onclick="closeDialog()">取消</button>
+  const dlgTitle = QuoteState.editing ? '编辑报价单' : '新建报价单';
+  const dlgFoot = `<button class="btn" onclick="closeDialog()">取消</button>
       ${editable ? `<button class="btn" onclick="saveQuoteForm(false)">存为草稿</button>
-      <button class="btn primary" onclick="saveQuoteForm(true)">保存并发出</button>` : '<span class="hint">该报价单已不能修改</span>'}`
-  });
+      <button class="btn primary" onclick="saveQuoteForm(true)">保存并发出</button>` : '<span class="hint">该报价单已不能修改</span>'}`;
+  // 弹窗已经开着（加行、选物料、改客户重算）就只换正文，不重建整层，避免闪动
+  if (!refreshDialogBody('#modal-root .dialog.quote-form', body, dlgFoot)) {
+    openDialog({ title: dlgTitle, size: 'lg', body, footer: dlgFoot, cls: 'quote-form' });
+  }
 }
 
 function changeQuoteCustomer(id) {
@@ -249,6 +249,9 @@ function refreshQuoteTotals() {
 }
 
 function addQuoteItem() {
+  // 上一行还没选物料就又点「添加物料」，先把那行空的撤掉，别堆出空行
+  const last = QuoteState.draft.items[QuoteState.draft.items.length - 1];
+  if (last && !last.material_id) QuoteState.draft.items.pop();
   QuoteState.draft.items.push({ material_id: '', name: '', unit: '', qty: 1, price: '', remark: '', price_hint: null });
   renderQuoteForm();
   setTimeout(() => pickQuoteMaterial(QuoteState.draft.items.length - 1), 60);
@@ -261,18 +264,36 @@ function removeQuoteItem(i) {
 
 /* ---------- 物料选择器 ---------- */
 function pickQuoteMaterial(index) {
+  QuoteState._pickIndex = index;
   openDialog({
     title: '搜索物料',
     size: 'lg',
+    stack: true,          // 叠在报价单上：不销毁表单，关掉就回到原来的填写状态，不闪
     body: `<input class="inp" id="pq-kw" placeholder="输入名称、编号、型号、品牌，或扫条码" style="margin-bottom:10px"
         oninput="filterQuoteMaterials(${index})">
       <div class="tw" style="max-height:52vh">
         <table><thead><tr><th>编号</th><th>名称</th><th>型号 / 规格</th><th>品牌</th><th>单位</th><th class="r">默认售价</th><th></th></tr></thead>
         <tbody id="pq-body">${quoteMaterialRows(QuoteState.materials, '', index)}</tbody></table>
       </div>`,
-    footer: `<button class="btn" onclick="closeDialog();renderQuoteForm()">返回报价单</button>`
+    footer: `<button class="btn" onclick="closeQuotePicker()">返回报价单</button>`,
+    onMount: root => {
+      const closeButton = root.querySelector('.dlg-head .x');
+      if (closeButton) closeButton.onclick = () => closeQuotePicker();
+    }
   });
-  setTimeout(() => document.getElementById('pq-kw')?.focus(), 50);
+  setTimeout(() => document.getElementById('pq-kw')?.focus(), 60);
+}
+
+/** 关掉物料选择器：只收这一层。刚加的空白行如果没选物料就撤掉，不留空行 */
+function closeQuotePicker() {
+  closeDialog();
+  const i = QuoteState._pickIndex;
+  QuoteState._pickIndex = null;
+  const it = i == null ? null : QuoteState.draft.items[i];
+  if (it && !it.material_id) {
+    QuoteState.draft.items.splice(i, 1);
+    renderQuoteForm();
+  }
 }
 
 function quoteMaterialRows(list, kw, index) {
@@ -312,6 +333,7 @@ async function applyQuoteMaterial(index, materialId) {
     it.price_hint = Number(d.price) > 0 ? { price: Number(d.price), source: d.source || '' } : null;
     if (!(Number(it.qty) > 0)) it.qty = 1;
     closeDialog();
+    QuoteState._pickIndex = null;
     renderQuoteForm();
   } catch (e) { toast(e.message, 'err'); }
 }

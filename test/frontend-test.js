@@ -370,6 +370,41 @@ console.log('\n--- 表格自适应 ---\n');
     '缺少 .fit-tight 折行规则，1024 宽的屏仍会横向溢出');
 }
 
+/* 开单弹窗：物料选择器叠在表单上，不再整层重建（否则点开/关闭会闪两下、还留空行） */
+console.log('\n--- 开单弹窗交互 ---\n');
+{
+  const css = fs.readFileSync(path.join(WEB, 'styles.css'), 'utf8');
+  const core = fs.readFileSync(path.join(WEB, 'core.js'), 'utf8');
+  const docs = fs.readFileSync(path.join(WEB, 'pages-docs.js'), 'utf8');
+  const quote = fs.readFileSync(path.join(WEB, 'pages-quote.js'), 'utf8');
+  const has = (cond, ok, msg) => { if (cond) pass(ok); else fail(msg); };
+
+  has(/stack = false/.test(core) && /insertAdjacentHTML\('beforeend', html\)/.test(core),
+    '物料选择器以叠加层打开，不销毁底下的开单表单',
+    '选择器直接替换整层弹窗，打开/关闭时表单被销毁重建，看起来会闪两下');
+  has(/\.mask\.is-stack\{/.test(css),
+    '叠加层有独立的遮罩样式，能看出下面还压着一张表',
+    '缺少 .mask.is-stack 样式，叠加层和普通弹窗分不出来');
+  has(/function refreshDialogBody/.test(core) && /refreshDialogBody\('#modal-root \.dialog\.doc-form'/.test(docs),
+    '增删明细行、选完物料只换弹窗正文，不重播入场动画',
+    '每次重绘都重建整个弹窗，点一次物料回来会闪一次');
+  has(/closeMaterialPicker[\s\S]{0,300}!it\.material_id/.test(docs),
+    '关闭物料选择器时撤掉没选物料的空行，不留空行',
+    '关掉选择器后会留下一个空白的明细行');
+  has(/class="pick-cell"/.test(docs) && /\.items \.pick-cell\{[\s\S]{0,200}height:auto/.test(css),
+    '物料选择按钮高度随内容走，文字不会顶出边框',
+    '物料按钮用了固定高度的 .btn，两行文字会压出边框');
+  has(/const colCount = 5 \+ \(showCutCol/.test(docs) && /colspan="\$\{colCount\}"/.test(docs),
+    '明细表 colspan 按实际列数算，不会多出一列没有表头的空列',
+    'colspan 写死 8，入库单只有 5 列时会多出一列，把每列都挤窄');
+  has(/closeQuotePicker/.test(quote) && /refreshDialogBody\('#modal-root \.dialog\.quote-form'/.test(quote),
+    '报价单同样：选择器叠层打开、关闭撤空行、就地刷新',
+    '报价单还在整层重建弹窗，同样会闪两下并残留空行');
+  has(/else if \(typeof renderPage === 'function'\)[\s\S]{0,240}renderPage\(\)/.test(docs),
+    '在首页看板审核单据后重画当前页，待办清单和金额同步刷新',
+    'loadDocList 在非列表页什么都不刷新，看板审核后数字不变');
+}
+
 /* 明细表列对齐：表头有条件列时，每一行都必须渲染同样的单元格数，否则整列左移 */
 console.log('\n--- 明细表列对齐 ---\n');
 {

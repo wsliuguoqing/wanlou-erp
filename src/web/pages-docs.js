@@ -122,6 +122,10 @@ async function loadDocList(key) {
     if (App.route === key) {
       const el = document.getElementById('page');
       if (el) el.innerHTML = PAGES[key]();
+    } else if (typeof renderPage === 'function') {
+      // 不在单据列表页（典型场景：在首页看板点开待审核单据并审核通过）：
+      // 当前页也重画一遍，否则看板上的待办条数和金额还是审核前的，像没生效。
+      renderPage();
     }
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -350,6 +354,10 @@ function renderDocForm(key) {
     const m = Draft.materials.find(x => x.id === Number(it.material_id));
     return m && m.type === 'master' && m.sub_unit === 'mm';
   });
+  // 明细表列数：物料、数量、单价、金额、删除 5 列打底，分切宽度 1 列、成本 2 列按需加。
+  // 空状态行和「添加物料」行的 colspan 必须跟着变——写死 8 会在只要 7 列的出库单上
+  // 多出一列没有表头的空列，把每列都挤窄。
+  const colCount = 5 + (showCutCol ? 1 : 0) + (showCost ? 2 : 0);
 
   const itemRows = d.items.map((it, i) => {
     const m = Draft.materials.find(x => x.id === Number(it.material_id)) || {};
@@ -380,16 +388,16 @@ function renderDocForm(key) {
     const priceSuffix = isPackSplit ? priceLabel.split('/').slice(1).join('/') || m.unit : '';
     return `<tr data-row="${i}">
       <td style="width:250px">
-        <button class="btn sm" style="width:100%;text-align:left" onclick="pickMaterial(${i},'${key}')">
-          ${m.id ? `<span class="cell-pick"><b>${esc(m.name)}</b><small>${esc(m.code)}${modelAndSpec ? ' · ' + esc(modelAndSpec) : ''} · ${esc(m.unit || '')}</small>${measureHint ? `<small class="hint">${esc(measureHint)}</small>` : ''}</span>` : '<span class="hint">点击选择物料</span>'}
+        <button class="pick-cell" onclick="pickMaterial(${i},'${key}')">
+          ${m.id ? `<span class="cell-pick"><b title="${esc(m.name)}">${esc(m.name)}</b><small>${esc(m.code)}${modelAndSpec ? ' · ' + esc(modelAndSpec) : ''} · ${esc(m.unit || '')}</small>${measureHint ? `<small class="hint">${esc(measureHint)}</small>` : ''}</span>` : '<span class="hint">点击选择物料</span>'}
         </button>
         ${m.id && isOut ? `<div class="hint" style="margin-top:3px">本仓现存 ${esc(avail)}</div>` : ''}
         ${m.id && key === 'in' && can('price.view') ? `<button class="btn sm" style="margin-top:3px" onclick="openMaterialCompare(${m.id})">比价</button>` : ''}
       </td>
       ${showCutCol ? (needCut
-        ? `<td style="width:100px"><div style="display:flex;align-items:center;gap:4px"><input class="num" type="number" min="0" step="1" placeholder="宽度" value="${it.cut_width || ''}"
+        ? `<td style="width:112px"><div style="display:flex;align-items:center;gap:5px"><input class="num" type="number" min="0" step="1" placeholder="宽度" value="${it.cut_width || ''}" style="min-width:56px"
             oninput="onlyPositive(this,0);setItem(${i},'cut_width',this.value,'${key}')" onblur="normalizeNum(this)" title="分切宽度，留空或 0 表示整${esc(m.unit || '卷')}出库"><span class="hint">mm</span></div></td>`
-        : '<td style="width:92px" class="hint">—</td>') : ''}
+        : '<td style="width:100px" class="hint">—</td>') : ''}
       ${isPackSplit ? `<td style="min-width:210px"><div class="qty-split">
         <label class="qty-split-item" title="整${esc(m.unit)}数，按${esc(m.unit)}计"><input class="num" type="number" min="0" step="${wholeQtyStep}" value="${it.qty_whole ?? ''}" placeholder="整数量"
           oninput="onlyPositive(this,${wholeQtyDecimals});setItem(${i},'qty_whole',this.value,'${key}')" onblur="normalizeNum(this)"><span>${esc(m.unit)}</span></label>
@@ -471,8 +479,8 @@ function renderDocForm(key) {
         <th></th>
       </tr></thead>
       <tbody>
-        ${itemRows || `<tr><td colspan="8" class="empty" style="padding:26px">还没有明细，点下面的按钮添加</td></tr>`}
-        <tr><td colspan="8" style="padding:8px 6px">
+        ${itemRows || `<tr><td colspan="${colCount}" class="empty" style="padding:26px">还没有明细，点下面的按钮添加</td></tr>`}
+        <tr><td colspan="${colCount}" style="padding:8px 6px">
           <button class="btn sm" onclick="addItem('${key}')">＋ 添加物料</button>
           <span class="hint" style="margin-left:10px">
             ${key === 'out' ? '母卷填分切宽度，留空或填 0 表示整卷出库' : ''}
@@ -493,14 +501,15 @@ function renderDocForm(key) {
         oninput="Draft.data.remark=this.value">${esc(d.remark)}</textarea></div>
   `;
 
-  openDialog({
-    title: (Draft.editing ? '编辑' : '新建') + conf.title,
-    size: 'lg',
-    body,
-    footer: `<button class="btn" onclick="closeDialog()">取消</button>
+  const dlgTitle = (Draft.editing ? '编辑' : '新建') + conf.title;
+  const dlgFoot = `<button class="btn" onclick="closeDialog()">取消</button>
       <button class="btn" onclick="saveDoc('${key}',false)">存为草稿</button>
-      <button class="btn primary" onclick="saveDoc('${key}',true)">提交审批</button>`
-  });
+      <button class="btn primary" onclick="saveDoc('${key}',true)">提交审批</button>`;
+  // 表单已经开着时（加行、删行、选完物料、改仓库重算）只换正文，不重建整层。
+  // 重建会重播入场动画，点一次物料选完回来就「闪一下」。
+  if (!refreshDialogBody('#modal-root .dialog.doc-form', body)) {
+    openDialog({ title: dlgTitle, size: 'lg', body, footer: dlgFoot, cls: 'doc-form' });
+  }
   if (key === 'in') refreshInboundCompare();
 }
 
@@ -760,6 +769,9 @@ function updateTotals(key) {
 
 
 function addItem(key) {
+  // 上一行如果还没选物料就再点一次「添加物料」，先把那行空的撤掉，免得堆出空行
+  const last = Draft.data.items[Draft.data.items.length - 1];
+  if (last && !last.material_id) Draft.data.items.pop();
   const newIndex = Draft.data.items.length;
   Draft.data.items.push({ material_id: '', qty: 1, price: '', cut_width: 0, remark: '', price_hint: null });
   renderDocForm(key);
@@ -775,6 +787,7 @@ function removeItem(i, key) {
 /* 物料选择器 */
 function pickMaterial(index, key, forCheck) {
   const list = Draft.materials;
+  Draft._pickIndex = index;
   openDialog({
     title: '选择物料',
     body: `
@@ -785,17 +798,26 @@ function pickMaterial(index, key, forCheck) {
         <tbody id="pk-body">${materialRows(list, '', key, index)}</tbody></table>
       </div>`,
     size: 'lg',
+    stack: true,          // 叠在开单表单上面：不销毁表单，关掉就回到原来的填写状态，不闪
     footer: `<button class="btn" onclick="closeMaterialPicker('${key}')">关闭</button>`,
     onMount: root => {
       const closeButton = root.querySelector('.dlg-head .x');
       if (closeButton) closeButton.onclick = () => closeMaterialPicker(key);
     }
   });
-  setTimeout(() => document.getElementById('pk-kw')?.focus(), 50);
+  setTimeout(() => document.getElementById('pk-kw')?.focus(), 60);
 }
 
+/** 关掉物料选择器：只收这一层。从「添加物料」进来的行如果没选物料，就把这行撤掉，不留空行 */
 function closeMaterialPicker(key) {
-  renderDocForm(key);
+  closeDialog();
+  const i = Draft._pickIndex;
+  Draft._pickIndex = null;
+  const it = i == null ? null : Draft.data.items[i];
+  if (it && !it.material_id) {
+    Draft.data.items.splice(i, 1);
+    renderDocForm(key);
+  }
 }
 
 function materialRows(list, kw, key, index) {
@@ -846,6 +868,7 @@ async function applyMaterial(index, materialId, key) {
     it.qty = 0;
   }
   closeDialog();
+  Draft._pickIndex = null;
   // 出库单给一条「上次成交价」提示，只显示在输入框下方，不往框里填值
   if (key === 'out' && changedMaterial) {
     try {

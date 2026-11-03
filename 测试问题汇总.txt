@@ -226,3 +226,26 @@
       - 给所有 td 加 overflow:hidden 会改变固有宽度计算，没压缩的表也被裁（改成只加在压缩过的表上）；
       - 给所有单元格上 text-overflow:ellipsis 会把标签和按钮整块替换成「…」，按钮点不到
         （改成只对纯文字单元格加 .ell，按钮单元格允许竖排）。
+
+2026-11-03（反馈：新建入库/出库单选物料闪两下、不选就关会留空行、物料框文字挤压；看板审核后不刷新）
+
+10. 新建入库单/出库单点「选择物料」弹窗闪两下。
+    ✅ 已修：openDialog 增加 stack 叠加层，选择器用 insertAdjacentHTML 追加，
+       不再销毁底下的开单表单；closeDialog 只关最上层；
+       renderDocForm/renderQuoteForm 改为 refreshDialogBody 就地换正文，不重播入场动画。
+       实测表单节点引用前后一致（dlg0 === dlg1 === dlg2），不会再闪。
+
+11. 物料选择器不选直接关闭，明细里留下一个空行。
+    ✅ 已修：closeMaterialPicker / closeQuotePicker 关层后撤掉没有 material_id 的行；
+       addItem / addQuoteItem 也先清掉上一行没选物料的空行，连点两下不会堆空行。
+
+12. 物料格子里文字顶出按钮边框（三行内容塞进 29px 固定高按钮）。
+    ✅ 已修：物料格改用专用 .pick-cell，height:auto + min-height:34px，
+       名称/规格各一行、超长省略且 title 悬停看全文。
+       同时发现明细表 colspan 写死 8，但出库单只有 7 列、入库单 5 列，
+       多出一列没有表头的空列把每列挤窄 —— 改成按实际列数（5 + 分切 + 成本两列）计算。
+       分切宽度列宽 100→112px、输入框 min-width:56px，1024 下也能看到「宽度」占位符。
+
+13. 首页看板点开待审核单据，审核通过后看板不刷新。
+    ✅ 已修：loadDocList 增加非列表页分支，调用 renderPage() 重画当前页。
+       实测审核 out#1436 后看板首条消失、待办条数同步减少。

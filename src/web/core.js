@@ -74,11 +74,10 @@ function toast(msg, type = '') {
 }
 
 /* ---------------- 弹窗 ---------------- */
-function openDialog({ title, body, footer, size = '', onMount }) {
+function openDialog({ title, body, footer, size = '', onMount, stack = false, cls = '' }) {
   const root = document.getElementById('modal-root');
-  root.innerHTML = `
-    <div class="mask">
-      <div class="dialog ${size}">
+  const html = `<div class="mask${stack ? ' is-stack' : ''}">
+      <div class="dialog ${size} ${cls}">
         <div class="dlg-head">
           <h3>${esc(title)}</h3>
           <button class="x" onclick="closeDialog()">×</button>
@@ -87,13 +86,48 @@ function openDialog({ title, body, footer, size = '', onMount }) {
         ${footer ? `<div class="dlg-foot">${footer}</div>` : ''}
       </div>
     </div>`;
-  if (onMount) onMount(root);
-  fitTables(root);
+  // stack=true 是叠加层（如开单表单上的物料选择器）：压在上面，不动底下的表单，
+  // 这样点开/关闭选择器时下面的表单不会被销毁重建，也就不会闪两下。
+  // 注意叠加层必须用 insertAdjacentHTML——直接拼 innerHTML 会让浏览器重新解析整块 DOM，
+  // 底下那层表单照样被重建、动画重播。
+  if (!stack) root.innerHTML = html;
+  else if (root.insertAdjacentHTML) root.insertAdjacentHTML('beforeend', html);
+  else root.innerHTML += html;             // 静态测试的假 DOM 没有 insertAdjacentHTML
+  const last = root.lastElementChild;
+  const mask = last && last.classList && last.classList.contains('mask') ? last : root;
+  if (onMount) onMount(mask);
+  fitTables(mask);
   watchTables();
-  const first = root.querySelector('input:not([type=hidden]),select,textarea');
+  const first = mask.querySelector ? mask.querySelector('input:not([type=hidden]),select,textarea') : null;
   if (first) setTimeout(() => first.focus(), 40);
+  return mask;
 }
-function closeDialog() { document.getElementById('modal-root').innerHTML = ''; }
+
+/** 只关最上面那一层；叠加层关掉后，下面的表单原样还在 */
+function closeDialog() {
+  const root = document.getElementById('modal-root');
+  const masks = root.querySelectorAll ? root.querySelectorAll('.mask') : [];
+  if (masks.length > 1) { masks[masks.length - 1].remove(); return; }
+  root.innerHTML = '';
+}
+
+/** 就地刷新弹窗正文：弹窗已经开着时只换 .dlg-body 的内容，不重建整层（不重播入场动画） */
+function refreshDialogBody(selector, body, footer) {
+  const dlg = document.querySelector(selector);
+  if (!dlg) return false;
+  const bodyEl = dlg.querySelector('.dlg-body');
+  if (!bodyEl) return false;
+  const st = bodyEl.scrollTop;
+  bodyEl.innerHTML = body;
+  bodyEl.scrollTop = st;
+  if (footer != null) {
+    const footEl = dlg.querySelector('.dlg-foot');
+    if (footEl) footEl.innerHTML = footer;
+  }
+  fitTables(bodyEl);
+  watchTables();
+  return true;
+}
 
 /* ---------------- 输入格式限制 ---------------- */
 /** 只允许数字、横线（固话/手机都适用） */
