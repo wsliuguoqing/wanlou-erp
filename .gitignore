@@ -15,6 +15,9 @@ data/backup/
 # 客户实际在用的名单/单据，属于业务数据，不入库
 data/templates/待导入供应商.xlsx
 
+# 老系统迁移的中间产物：抓取快照、暂存 CSV、验证码截图，全是真实业务数据
+data/migrate/
+
 # 临时调试产物（脚本、临时库、导出的 xlsx）
 .tmp-*/
 .tmp*

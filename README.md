@@ -243,11 +243,35 @@ TEST_BASE=http://127.0.0.1:3101 node test/flow-test.js
 
 ---
 
+## 从老系统迁移数据
+
+老系统（SUM进销存 `psi.sumdz.cn`）的数据通过一组脚本只读抓取后导入，完整方案见
+[`docs/数据迁移方案.md`](docs/数据迁移方案.md)。
+
+```bash
+node scripts/migrate/01-login.js      # 登录老系统（验证码需人工读图回填）
+node scripts/migrate/02-survey.js     # 只读调研菜单与列表页结构
+node scripts/migrate/03-extract.js    # 抽取到 data/migrate/stage/（原样保存）
+node scripts/migrate/04-import.js     # 映射并导入到全新库 data/migrate/build/
+PORT=3100 WL_DATA_DIR=... node src/server/server.js   # 起独立服务预览
+node scripts/migrate/05-verify.js     # 24 项数字校验
+node scripts/migrate/06-switch.js --yes   # 备份并替换线上库
+```
+
+几个约定：
+
+- 凭据放 `.env.migrate`（已被 `.gitignore` 忽略），脚本从中读取
+- 抓取到的中间数据在 `data/migrate/`，含真实客户名单，同样不入库
+- 导入永远写**新库**，验证通过后才由 `06-switch.js` 替换，出问题删目录重跑即可
+- 期初库存写成一条 `OPENING` 流水，时间戳早于基准日，否则收发存报表的期初会算成 0
+
+---
+
 ## 尚未实现
 
 这些是需求里确认过、但这一版没做的：
 
-- 老系统 Excel 数据导入（导入模板与校验逻辑待做）
+- 老系统的**历史单据**与**应收/收款**尚未迁移（主数据与期初库存已迁移完成）
 - 出库单、送货单、退货单的纸质打印模板（报价单和合同已经能打印 A4）
 - 数据恢复（目前只有备份下载，恢复需手动替换 db 文件）
 - 库存调拨（单仓库阶段用不上，多仓库时再做）
