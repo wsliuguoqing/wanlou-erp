@@ -254,7 +254,7 @@ node scripts/migrate/02-survey.js     # 只读调研菜单与列表页结构
 node scripts/migrate/03-extract.js    # 抽取主数据到 data/migrate/stage/（原样保存）
 node scripts/migrate/03b-extract-docs.js   # 抽取历史单据清单/详情/应收报表（增量、可断点续跑）
 node scripts/migrate/04-import.js     # 映射并导入到全新库 data/migrate/build/
-PORT=3100 WL_DATA_DIR=... node src/server/server.js   # 起独立服务预览
+node scripts/start-preview.js         # 起独立服务预览（默认 3100，指向 data/migrate/build）
 node scripts/migrate/05-verify.js     # 31 项数字校验
 node scripts/migrate/06-switch.js --yes   # 备份并替换线上库
 ```
@@ -287,3 +287,16 @@ node scripts/migrate/06-switch.js --yes   # 备份并替换线上库
 - Node.js 18+（推荐 22 LTS）
 - 浏览器：Chrome / Edge / Safari 现代版本
 - 单机运行最低 2GB 内存，数据量在十万条单据内 SQLite 完全够用
+
+### 预览迁移数据 vs 正式使用
+
+| 场景 | 怎么起 | 数据 |
+|---|---|---|
+| 正式使用 | 双击 `启动系统.bat` | `data/wanlou.db`，端口 3000 |
+| 预览迁移结果 | 双击 `启动预览（迁移数据）.bat`，或 `node scripts/start-preview.js` | `data/migrate/build/wanlou.db`，端口 3100 |
+
+预览库是独立的一份数据，随便点、随便试，怎么折腾都不影响正式库。要换端口用 `PORT=3101 node scripts/start-preview.js`。
+
+`scripts/start-preview.js` 会顺手处理一个常见故障：上次进程被强杀后 `wanlou.db-wal` / `-shm` 会留在目录里，
+SQLite 会退化成只读打开，启动时报 `attempt to write a readonly database`（看起来像数据库坏了）。
+脚本启动前会先尝试 checkpoint，不行才清掉残留重来。
