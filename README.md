@@ -251,10 +251,11 @@ TEST_BASE=http://127.0.0.1:3101 node test/flow-test.js
 ```bash
 node scripts/migrate/01-login.js      # 登录老系统（验证码需人工读图回填）
 node scripts/migrate/02-survey.js     # 只读调研菜单与列表页结构
-node scripts/migrate/03-extract.js    # 抽取到 data/migrate/stage/（原样保存）
+node scripts/migrate/03-extract.js    # 抽取主数据到 data/migrate/stage/（原样保存）
+node scripts/migrate/03b-extract-docs.js   # 抽取历史单据清单/详情/应收报表（增量、可断点续跑）
 node scripts/migrate/04-import.js     # 映射并导入到全新库 data/migrate/build/
 PORT=3100 WL_DATA_DIR=... node src/server/server.js   # 起独立服务预览
-node scripts/migrate/05-verify.js     # 24 项数字校验
+node scripts/migrate/05-verify.js     # 31 项数字校验
 node scripts/migrate/06-switch.js --yes   # 备份并替换线上库
 ```
 
@@ -264,6 +265,9 @@ node scripts/migrate/06-switch.js --yes   # 备份并替换线上库
 - 抓取到的中间数据在 `data/migrate/`，含真实客户名单，同样不入库
 - 导入永远写**新库**，验证通过后才由 `06-switch.js` 替换，出问题删目录重跑即可
 - 期初库存写成一条 `OPENING` 流水，时间戳早于基准日，否则收发存报表的期初会算成 0
+- 历史单据导入为**只读档案**（`docs.legacy=1`）：可查、可导出、可打印，但不能改不能审核，
+  也不写库存流水——期初数量已经包含历史的净结果，再走一遍会翻倍
+- 应收/应付统计排除历史单据：老系统没有收款记录，算进去会得到「历史全部未收」的假数字
 
 ---
 

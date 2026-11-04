@@ -83,6 +83,7 @@ const num = (s) => {
   const v = Number(String(s == null ? '' : s).replace(/[,，\s]/g, ''));
   return Number.isFinite(v) ? v : 0;
 };
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 /** 客户级别归一：兼容「L1，A」「L1,A」「L1;A」这类脏值，取最高档 */
 function normLevel(raw) {
@@ -100,7 +101,15 @@ function readJson(p, fallback) {
 }
 
 /* ---------------- 准备 build 库 ---------------- */
-if (!KEEP) fs.rmSync(BUILD, { recursive: true, force: true });
+if (!KEEP) {
+  try {
+    fs.rmSync(BUILD, { recursive: true, force: true });
+  } catch (e) {
+    // 最常见原因：预览服务还开着，SQLite 文件被占用删不掉
+    throw new Error(`清空 ${path.relative(ROOT, BUILD)} 失败（多半是预览服务还开着占用了数据库）。\n` +
+      `请先停掉占用该目录的服务再重跑。原始错误：${e.message}`);
+  }
+}
 fs.mkdirSync(BUILD, { recursive: true });
 process.env.WL_DATA_DIR = BUILD;
 
@@ -170,6 +179,12 @@ const insCustomer = db.prepare(`INSERT INTO customers(code,name,contact,phone,ad
   VALUES (?,?,?,?,?,?,?,?,?,?)`);
 
 let cOK = 0, cDis = 0;
+/** 老系统 id → 新系统 id，历史单据要用它找客户/供应商 */
+const custIdByOldId = new Map();
+const suppIdByOldId = new Map();
+const matIdByOldId = new Map();
+/** 编号|名称 → 新 id：老系统重号物料靠名称才能区分开 */
+const matIdByKey = new Map();
 for (const r of stage.clients.rows) {
   const id = r.id;
   const code = t(r.cells[1]);
@@ -212,8 +227,9 @@ for (const r of stage.clients.rows) {
 
   const disabled = String(d.disabled) === '1';
   if (disabled) cDis++;
-  insCustomer.run(code, name, contact, phone, address, sid, normLevel(levelRaw),
+  const ci = insCustomer.run(code, name, contact, phone, address, sid, normLevel(levelRaw),
     extra.join('\n'), disabled ? 0 : 1, ts);
+  custIdByOldId.set(String(id), Number(ci.lastInsertRowid));
   cOK++;
 }
 report.counts.customers = cOK;
@@ -240,10 +256,11 @@ for (const r of stage.suppliers.rows) {
   if (remark) extra.push(`备注：${remark}`);
   if (adminRemark) extra.push(`管理员备注：${adminRemark}`);
 
-  insSupplier.run(code, name, t(d.contacter) || contact, phone, address, extra.join('\n'),
+  const sin = insSupplier.run(code, name, t(d.contacter) || contact, phone, address, extra.join('\n'),
     String(d.disabled) === '1' ? 0 : 1, ts,
     region || t(d.region) || '', t(d.mobile) || '', t(d.email) || '',
     num(d.credit_time), num(d.credit_amount), SUPPLIER_LEVEL);
+  suppIdByOldId.set(String(r.id), Number(sin.lastInsertRowid));
   sOK++;
 }
 report.counts.suppliers = sOK;
@@ -296,6 +313,8 @@ for (const r of stage.materials.rows) {
     s.minStock || 0, s.cost || 0, 0, status, ts, '', model, 0, s.salePrice || 0
   );
   matIdByCode.set(t(r.cells[1]), Number(info.lastInsertRowid));
+  matIdByOldId.set(String(r.id), Number(info.lastInsertRowid));
+  matIdByKey.set(t(r.cells[1]) + '|' + name, Number(info.lastInsertRowid));
   if (!status) mDis++;
   mOK++;
 }
@@ -328,7 +347,151 @@ report.counts.inventoryRows = iOK;
 report.counts.inventoryQty = Math.round(qtySum * 1000) / 1000;
 report.counts.inventoryAmount = Math.round(amtSum * 100) / 100;
 
-/* ---------------- 7. 收尾 ---------------- */
+/* ---------------- 7. 历史单据（只读档案） ----------------
+ * 为什么要单独一层：期初库存已经包含历史上所有出入库的净结果（来自老系统库存页的当前数量），
+ * 所以历史单据绝不能再走一遍库存流转，否则库存翻倍。这里只把单据头 + 明细落成档案：
+ *   - legacy=1，前端/接口一律只读，不能改、不能提交、不能审核、不能作废
+ *   - 不写 inventory_logs / stock_effects，不影响成本、库存、应收应付
+ *   - 金额统一用**不含税**口径，与库存成本、毛利口径一致；含税金额与税率写进备注
+ * 老系统此刻还在用，重跑 03b 再跑本步骤即可增量补齐。
+ * ---------------------------------------------------------- */
+const DDIR = path.join(STAGE, 'doc-detail');
+const STATUS_MAP = { '1': 'approved', '0': 'pending', '-1': 'rejected' };
+const staffIdByName = new Map(stage.users.rows.map((r) => [t(r.cells[1]), r.id]));
+
+const insDoc = db.prepare(`INSERT INTO docs(type,sn,doc_date,partner_id,warehouse_id,contract_sn,
+  salesperson_id,status,total_amount,total_cost,paid_amount,pay_status,invoice_status,carrier,
+  receiver,receiver_phone,receiver_addr,remark,created_by,created_at,submitted_at,audited_by,
+  audited_at,audit_reason,legacy) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`);
+const insDocItem = db.prepare(`INSERT INTO doc_items(doc_id,material_id,qty,price,amount,cost_price,
+  cost_amount,batch_no,remark) VALUES (?,?,?,?,?,?,?,?,?)`);
+
+/** 收货信息老系统是一整串「姓名，电话，地址」，尽量拆回三个字段 */
+function splitReceiver(raw) {
+  const s = t(raw);
+  if (!s) return { name: '', phone: '', addr: '' };
+  const parts = s.split(/[，,]/).map((x) => x.trim()).filter(Boolean);
+  const phoneIdx = parts.findIndex((p) => /^[0-9\-+ ]{6,}$/.test(p));
+  if (phoneIdx === 0) return { name: '', phone: parts[0], addr: parts.slice(1).join('，') };
+  if (phoneIdx > 0) return { name: parts[0], phone: parts[phoneIdx], addr: parts.slice(phoneIdx + 1).join('，') };
+  return { name: parts[0] || '', phone: '', addr: parts.slice(1).join('，') };
+}
+
+const docStat = { docs: 0, items: 0, noPartner: 0, noMat: 0, emptyDoc: 0, byType: {}, byStatus: {} };
+const docSnSeen = new Set();
+
+if (fs.existsSync(DDIR)) {
+  for (const kind of ['in', 'out']) {
+    const files = fs.readdirSync(DDIR).filter((f) => f.startsWith(kind + '-'))
+      .sort((a, b) => Number(a.slice(kind.length + 1, -5)) - Number(b.slice(kind.length + 1, -5)));
+    for (const f of files) {
+      const j = readJson(path.join(DDIR, f), null);
+      if (!j) continue;
+
+      const type = kind === 'in' ? 'IN' : 'OUT';
+      const sn = t(j.storage_sn);
+      const date = t(j.storage_date);
+      if (!sn || !date) { note(`历史单据 ${f} 缺单号或日期，跳过`); continue; }
+      if (docSnSeen.has(sn)) { note(`历史单据单号重复：${sn}，跳过后者`); continue; }
+      docSnSeen.add(sn);
+
+      // 往来单位
+      let partnerId = null;
+      if (kind === 'in') {
+        partnerId = suppIdByOldId.get(t(j.supplier_id)) || null;
+        if (!partnerId) docStat.noPartner++;
+      } else {
+        partnerId = custIdByOldId.get(t(j.client_id)) || null;
+        if (!partnerId) docStat.noPartner++;
+      }
+
+      // 业务员 / 经手人
+      let salesId = null;
+      if (kind === 'out') {
+        salesId = userMap[t(j.salesperson_id)] || userMap[staffIdByName.get(t(j.salesperson_name))] || null;
+      } else {
+        salesId = userMap[t(j.create_staff_id)] || null;
+        if (!salesId && t(j.create_staff_name)) salesId = userMap[staffIdByName.get(t(j.create_staff_name))] || null;
+      }
+
+      // 审核信息：最后一条「通过」的流水
+      const wf = Array.isArray(j.workflow) ? j.workflow : [];
+      const pass = wf.filter((w) => String(w.audit_result) === '1').pop();
+      const deny = wf.filter((w) => String(w.audit_result) === '-1').pop();
+      const status = STATUS_MAP[String(j.status)] || 'approved';
+      const auditedAt = pass ? t(pass.audit_time) || null : null;
+      const auditedBy = pass ? userMap[staffIdByName.get(t(pass.audit_staff))] || null : null;
+      const auditReason = deny ? t(deny.audit_reason) : '';
+
+      // 金额：不含税为准，含税写备注
+      const amount = num(j.no_tax_sum_price);
+      const cost = kind === 'out' ? num(j.no_tax_sum_cost) : 0;
+      const taxAmount = num(j.tax_sum_price);
+      const taxRate = num(j.tax_rate);
+
+      const meta = [];
+      meta.push(`老系统迁移单据（原单号 ${sn}，${kind === 'in' ? '入库' : '出库'}）`);
+      if (taxAmount) meta.push(`含税合计 ${taxAmount.toFixed(2)} 元${taxRate ? `（税率 ${taxRate}%）` : ''}`);
+      const origType = kind === 'in' ? t(j.storage_in_type_show) : t(j.storage_out_type_show);
+      if (origType && origType !== (kind === 'in' ? '正常入库' : '正常出库')) meta.push(`原单类型：${origType}`);
+      if (kind === 'out' && t(j.invoice_status_show)) meta.push(`开票：${t(j.invoice_status_show)}`);
+      if (t(j.remark)) meta.push(`原备注：${t(j.remark)}`);
+      if (auditReason) meta.push(`驳回原因：${auditReason}`);
+
+      const rc = kind === 'out' ? splitReceiver(j.receiving_info) : { name: '', phone: '', addr: '' };
+
+      const di = insDoc.run(
+        type, sn, date, partnerId, WID,
+        t(kind === 'in' ? j.purchase_contract_sn : j.sale_contract_sn) || null,
+        salesId, status, round2(amount), round2(cost), 0, 'unpaid',
+        Number(j.invoice_status) || 0,
+        kind === 'out' ? t(j.logistics_company) : '',
+        rc.name, rc.phone, rc.addr,
+        meta.join('\n'),
+        salesId, t(j.create_time) || date + ' 00:00:00', t(j.create_time) || date + ' 00:00:00',
+        auditedBy, auditedAt, auditReason || null
+      );
+      const docId = Number(di.lastInsertRowid);
+
+      // 明细
+      const details = Array.isArray(j.details) ? j.details : [];
+      if (!details.length) docStat.emptyDoc++;
+      for (const d of details) {
+        const msn = t(d.material_sn);
+        const mname = t(d.material_name);
+        const mid = matIdByKey.get(msn + '|' + mname) || matIdByCode.get(msn)
+          || matIdByOldId.get(t(d.material_id));
+        if (!mid) {
+          docStat.noMat++;
+          if (docStat.noMat <= 20) note(`历史单据 ${sn} 的物料「${msn} ${mname}」在新系统找不到，该行未导入`);
+          continue;
+        }
+        const qty = num(d.material_number);
+        const price = num(d.no_tax_unit_price);
+        const lineAmt = num(d.no_tax_sum_price);
+        const lineCost = kind === 'out' ? num(d.no_tax_sum_cost) : 0;
+        insDocItem.run(docId, mid, qty, price, lineAmt,
+          qty ? round2(lineCost / qty) : 0, lineCost,
+          '', t(d.remark) || '');
+        docStat.items++;
+      }
+
+      docStat.docs++;
+      docStat.byType[type] = (docStat.byType[type] || 0) + 1;
+      docStat.byStatus[status] = (docStat.byStatus[status] || 0) + 1;
+    }
+  }
+}
+
+report.counts.legacyDocs = docStat.docs;
+report.counts.legacyItems = docStat.items;
+report.counts.legacyByType = docStat.byType;
+report.counts.legacyByStatus = docStat.byStatus;
+if (docStat.noPartner) note(`历史单据中 ${docStat.noPartner} 张的客户/供应商没匹配上，往来单位置空`);
+if (docStat.noMat) note(`历史单据中 ${docStat.noMat} 行明细的物料没匹配上，未导入`);
+if (docStat.emptyDoc) note(`历史单据中 ${docStat.emptyDoc} 张没有明细行`);
+
+/* ---------------- 8. 收尾 ---------------- */
 db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('migrated_from','SUM进销存 psi.sumdz.cn')").run();
 db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('migrated_at',?)").run(new Date().toISOString());
 db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('migrate_base_date',?)").run(BASE_DATE);
@@ -354,6 +517,14 @@ const lines = [
   `| 物料 | ${report.counts.materials}（停用 ${report.counts.materialsDisabled}） |`,
   `| 期初库存 | ${report.counts.inventoryRows} 个物料，合计 ${report.counts.inventoryQty} 单位 |`,
   `| 期初金额 | ${report.counts.inventoryAmount} 元 |`,
+  `| 历史单据 | ${report.counts.legacyDocs} 张（入库 ${(report.counts.legacyByType || {}).IN || 0} / 出库 ${(report.counts.legacyByType || {}).OUT || 0}），明细 ${report.counts.legacyItems} 行 |`,
+  '',
+  '## 历史单据口径',
+  '',
+  '- 只读档案：`docs.legacy=1`，不可编辑、提交、审核、作废，也不会产生任何库存变动。',
+  '- 期初库存已包含历史出入库的净结果，历史单据若再走一遍流转会导致库存翻倍，因此刻意隔离。',
+  '- 金额为**不含税**口径（与库存成本、毛利一致），含税金额与税率写在各单据备注里。',
+  '- 不参与应收/应付余额计算：老系统没有收款记录，算进去会得到「历史全部未收」的假数字，应收从切换日起算。',
   '',
   '## 需要人工确认',
   '',

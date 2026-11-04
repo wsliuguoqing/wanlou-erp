@@ -20,7 +20,13 @@ const sess = JSON.parse(fs.readFileSync(path.join(OUT, 'session.json'), 'utf8'))
       await c.send('Network.setCookie', { name: k.name, value: k.value, domain: k.domain, path: k.path || '/' });
     }
     await c.send('Page.navigate', { url: sess.base + (target || '/') });
-    await wait(2200);
+    await wait(Number(process.env.WAIT || 2200));
+    // 大页面（入库单列表 1.9MB）容易还没渲染完就取数，这里等一下 document.readyState
+    for (let i = 0; i < 20; i++) {
+      const st = await c.evalJs('document.readyState');
+      if (st === 'complete') break;
+      await wait(500);
+    }
     const r = await c.evalJs(`(async () => { ${expr} })()`);
     console.log(typeof r === 'string' ? r : JSON.stringify(r, null, 2));
   } finally { c.close(); }

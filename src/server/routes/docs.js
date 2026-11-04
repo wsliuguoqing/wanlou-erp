@@ -232,10 +232,23 @@ function calcDoc(docId) {
 }
 
 /* ---------------- 保存单据（草稿/提交） ---------------- */
+/** 老系统迁来的历史单据是只读档案。
+ *  期初库存已经把历史的出入库算进去了，这些单据如果再走一遍审核/作废，
+ *  库存和成本会被重复计算，所以一律拦在接口层。 */
+function assertWritable(doc) {
+  if (Number(doc.legacy) === 1) {
+    bad('这是老系统迁移的历史单据，只能查看不能修改；如需调整请新建单据');
+  }
+}
+
 function saveDoc(ctx, docId, type, submit) {
   const meta = DOC_META[type];
   ctx.need(submit ? meta.create : meta.edit);
   const b = ctx.body;
+  if (docId) {
+    const old = db.prepare('SELECT * FROM docs WHERE id=?').get(docId);
+    if (old) assertWritable(old);
+  }
 
   // 兼容 customer_id / supplier_id
   if (!b.partner_id) {
@@ -602,6 +615,7 @@ function approveDoc(ctx, docId, inTx) {
 function approveDocInner(ctx, docId) {
   const doc = db.prepare('SELECT * FROM docs WHERE id=?').get(docId);
   if (!doc) notFound('单据不存在');
+  assertWritable(doc);
   if (doc.status !== 'pending') bad('只有待审核的单据可以审核');
   if (ctx.user.role !== 'admin' && ctx.user.role !== 'manager') forbidden('只有主管或超级管理员可以审核');
 
@@ -939,6 +953,7 @@ function voidDoc(ctx, docId) {
   if (ctx.user.role !== 'admin') forbidden('只有超级管理员可以作废单据');
   const doc = db.prepare('SELECT * FROM docs WHERE id=?').get(docId);
   if (!doc) notFound('单据不存在');
+  assertWritable(doc);
   if (doc.status === 'void') bad('单据已作废');
   if (doc.status !== 'approved') {
     db.prepare("UPDATE docs SET status='void', void_reason=? WHERE id=?").run(ctx.body.reason || '', docId);
@@ -1094,6 +1109,7 @@ route('POST', '/api/docs/:id/submit', async (ctx) => {
   const id = Number(ctx.params.id);
   const doc = db.prepare('SELECT * FROM docs WHERE id=?').get(id);
   if (!doc) notFound('单据不存在');
+  assertWritable(doc);
   if (!['draft', 'rejected'].includes(doc.status)) bad('当前状态不能提交');
   const meta = DOC_META[doc.type];
   ctx.need(meta.create);
@@ -1119,6 +1135,7 @@ route('POST', '/api/docs/:id/reject', async (ctx) => {
   const id = Number(ctx.params.id);
   const doc = db.prepare('SELECT * FROM docs WHERE id=?').get(id);
   if (!doc) notFound('单据不存在');
+  assertWritable(doc);
   if (doc.status !== 'pending') bad('只有待审核的单据可以驳回');
   if (ctx.user.role !== 'admin' && ctx.user.role !== 'manager') forbidden('只有主管或超级管理员可以驳回');
   if (!ctx.body.reason) bad('请填写驳回原因');
@@ -1152,6 +1169,7 @@ route('POST', '/api/docs/:id/payment', async (ctx) => {
   const id = Number(ctx.params.id);
   const doc = db.prepare('SELECT * FROM docs WHERE id=?').get(id);
   if (!doc) notFound('单据不存在');
+  assertWritable(doc);
   if (doc.status !== 'approved') bad('只有已审核的单据可以登记收付款');
   const isReceive = ['OUT', 'SRET'].includes(doc.type);
   ctx.need(isReceive ? 'payment.receive' : 'payment.pay');
@@ -1229,7 +1247,9 @@ route('GET', '/api/docs/lookup/:sn', async (ctx) => {
       partner_id: doc.partner_id, partner_name: partner?.name || '',
       warehouse_id: doc.warehouse_id, warehouse_name: warehouse?.name || '',
       contract_sn: doc.contract_sn, total_amount: doc.total_amount,
-      salesperson_id: doc.salesperson_id
+      salesperson_id: doc.salesperson_id,
+      // 1 = 老系统迁来的历史档案：前端据此隐藏编辑/审核按钮
+      legacy: Number(doc.legacy) || 0
     },
     items: items.map(it => {
       const linkedReturned = retByOriginItem.get(it.id) || 0;
@@ -1271,6 +1291,7 @@ route('POST', '/api/docs/:id/invoice', async (ctx) => {
   const id = Number(ctx.params.id);
   const doc = db.prepare('SELECT * FROM docs WHERE id=?').get(id);
   if (!doc) notFound('单据不存在');
+  assertWritable(doc);
   db.prepare('UPDATE docs SET invoice_status=? WHERE id=?').run(Number(ctx.body.invoice_status) || 1, id);
   logAction(ctx, 'invoice', doc.type.toLowerCase(), `${doc.sn} 开票状态更新`);
   return {};

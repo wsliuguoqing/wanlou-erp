@@ -398,13 +398,15 @@ function totalStock(materialId, warehouseId) {
   return { qty: row?.qty || 0, rolls: 0, openWidth: 0, subQty: row?.sub_qty || 0 };
 }
 
-/** 客户应收余额：出库总额 - 已收款（含退货冲减） */
+/** 客户应收余额：出库总额 - 已收款（含退货冲减）
+ *  老系统迁来的历史单据（legacy=1）不计入：老系统没有记录收款，
+ *  算进去会得到「历史全部未收」的假数字。应收从切换日起算。 */
 function receivableMap() {
   const map = new Map();
   const outs = db.prepare(`SELECT partner_id, SUM(total_amount) s FROM docs
-                           WHERE type='OUT' AND status='approved' GROUP BY partner_id`).all();
+                           WHERE type='OUT' AND status='approved' AND COALESCE(legacy,0)=0 GROUP BY partner_id`).all();
   const rets = db.prepare(`SELECT partner_id, SUM(total_amount) s FROM docs
-                           WHERE type='SRET' AND status='approved' GROUP BY partner_id`).all();
+                           WHERE type='SRET' AND status='approved' AND COALESCE(legacy,0)=0 GROUP BY partner_id`).all();
   const pays = db.prepare(`SELECT partner_id, SUM(amount) s FROM payments
                            WHERE type='receive' GROUP BY partner_id`).all();
   const add = (rows, sign) => rows.forEach(r => map.set(r.partner_id, (map.get(r.partner_id) || 0) + sign * (r.s || 0)));
@@ -412,13 +414,14 @@ function receivableMap() {
   return map;
 }
 
-/** 供应商应付余额：入库总额 - 已付款（含采购退货冲减） */
+/** 供应商应付余额：入库总额 - 已付款（含采购退货冲减）
+ *  同样不计入老系统迁来的历史单据，口径同上。 */
 function payableMap() {
   const map = new Map();
   const ins = db.prepare(`SELECT partner_id, SUM(total_amount) s FROM docs
-                          WHERE type='IN' AND status='approved' GROUP BY partner_id`).all();
+                          WHERE type='IN' AND status='approved' AND COALESCE(legacy,0)=0 GROUP BY partner_id`).all();
   const rets = db.prepare(`SELECT partner_id, SUM(total_amount) s FROM docs
-                           WHERE type='PRET' AND status='approved' GROUP BY partner_id`).all();
+                           WHERE type='PRET' AND status='approved' AND COALESCE(legacy,0)=0 GROUP BY partner_id`).all();
   const pays = db.prepare(`SELECT partner_id, SUM(amount) s FROM payments
                            WHERE type='pay' GROUP BY partner_id`).all();
   const add = (rows, sign) => rows.forEach(r => map.set(r.partner_id, (map.get(r.partner_id) || 0) + sign * (r.s || 0)));

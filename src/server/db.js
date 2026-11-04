@@ -598,6 +598,10 @@ function migrate() {
   // 出库单记录客户来源（淘宝、拼多多、京东、抖音、转介绍、手动填写）
   ensureColumn('docs', 'source', "TEXT DEFAULT ''");
 
+  // 从老系统迁移过来的历史单据：只用于查询，不参与应收/应付计算
+  // （老系统没有记录收款，硬算出来会得到「全部未收」的假数字）
+  ensureColumn('docs', 'legacy', 'INTEGER NOT NULL DEFAULT 0');
+
   // 新权限补进角色权限表：老库不会重新 seed，缺行等于没有权限，
   // 这里只补「还不存在的行」，已经手工调整过的权限不会被覆盖。
   ensureRolePermissions();

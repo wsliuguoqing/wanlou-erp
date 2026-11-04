@@ -108,6 +108,40 @@ function checkEq(name, actual, expected) {
     AND NOT EXISTS(SELECT 1 FROM users u WHERE u.id=c.salesperson_id)`).c;
   check('销售指向的用户都存在', orphan, 0);
 
+  /* ---------- 4b. 历史单据 ---------- */
+  console.log('===== 4b. 历史单据 =====');
+  const DDIR = path.join(STAGE, 'doc-detail');
+  let srcDocs = 0, srcItems = 0, srcAmount = 0, srcCost = 0;
+  const srcSns = new Set();
+  if (fs.existsSync(DDIR)) {
+    for (const f of fs.readdirSync(DDIR)) {
+      const j = JSON.parse(fs.readFileSync(path.join(DDIR, f), 'utf8'));
+      const sn = t(j.storage_sn);
+      if (!sn || srcSns.has(sn) || !t(j.storage_date)) continue;
+      srcSns.add(sn);
+      srcDocs++;
+      srcAmount += num(j.no_tax_sum_price);
+      if (f.startsWith('out-')) srcCost += num(j.no_tax_sum_cost);
+      srcItems += (j.details || []).length;
+    }
+  }
+  if (srcDocs) {
+    check('历史单据张数', one('SELECT COUNT(*) c FROM docs WHERE legacy=1').c, srcDocs);
+    check('历史单据明细行数', one('SELECT COUNT(*) c FROM doc_items i JOIN docs d ON d.id=i.doc_id WHERE d.legacy=1').c, srcItems);
+    check('历史单据金额合计（不含税）',
+      one('SELECT ROUND(COALESCE(SUM(total_amount),0),2) s FROM docs WHERE legacy=1').s, srcAmount, 1);
+    check('历史出库成本合计（不含税）',
+      one("SELECT ROUND(COALESCE(SUM(total_cost),0),2) s FROM docs WHERE legacy=1 AND type='OUT'").s, srcCost, 1);
+    // 历史单据只是档案，绝不能留下库存流水，否则库存会被重复计算
+    check('历史单据未产生库存流水',
+      one(`SELECT COUNT(*) c FROM inventory_logs WHERE doc_sn IN (SELECT sn FROM docs WHERE legacy=1)`).c, 0);
+    check('历史单据未产生库存影响',
+      one(`SELECT COUNT(*) c FROM stock_effects WHERE doc_id IN (SELECT id FROM docs WHERE legacy=1)`).c, 0);
+    // 单号唯一性靠唯一索引保证；这里确认没有重复插入
+    check('历史单据单号无重复',
+      one('SELECT COUNT(*) c FROM (SELECT sn FROM docs WHERE legacy=1 GROUP BY sn HAVING COUNT(*)>1)').c, 0);
+  }
+
   /* ---------- 5. 接口连通 ---------- */
   console.log('===== 5. 接口连通 =====');
   let token = '';

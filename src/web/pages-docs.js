@@ -42,11 +42,11 @@ function makeDocListPage(key) {
         <td class="r num"><b>${money(r.total_amount)}</b></td>
         ${showCostCol ? `<td class="r num">${money(r.total_cost)}</td>` : ''}
         ${showCostCol ? `<td class="r num" style="color:var(--brand)">${money((r.total_amount || 0) - (r.total_cost || 0))}</td>` : ''}
-        <td>${statusTag(r.status)}${r.return_status === 'full' ? ' <span class="tag no">已全退</span>' : r.return_status === 'partial' ? ' <span class="tag wait">部分退货</span>' : ''}</td>
+        <td>${statusTag(r.status)}${Number(r.legacy) === 1 ? ' <span class="tag mute" title="老系统迁移的历史单据，只读，不影响库存与应收">历史</span>' : ''}${r.return_status === 'full' ? ' <span class="tag no">已全退</span>' : r.return_status === 'partial' ? ' <span class="tag wait">部分退货</span>' : ''}</td>
         ${showPayCol ? `<td>${payTag(r.pay_status)}</td>` : ''}
         <td>
           <button class="btn sm" onclick="openDocDetail('${key}',${r.id})">查看</button>
-          ${r.status === 'pending' && conf.permAudit && can(conf.permAudit) ? `<button class="btn sm primary" onclick="openAudit('${key}',${r.id},'${esc(r.sn)}')">审核</button>` : ''}
+          ${r.status === 'pending' && conf.permAudit && can(conf.permAudit) && Number(r.legacy) !== 1 ? `<button class="btn sm primary" onclick="openAudit('${key}',${r.id},'${esc(r.sn)}')">审核</button>` : ''}
         </td>
       </tr>`;
     });
@@ -1153,15 +1153,18 @@ async function openDocDetail(key, id) {
       actions.push(`<button class="btn" onclick="printOutDoc(${d.id})">打印出库单</button>`);
     }
 
-    if (d.status === 'draft' || d.status === 'rejected') {
+    // 老系统迁来的历史单据：只读档案，除导出/打印外不给任何流转按钮
+    const legacy = Number(d.legacy) === 1;
+
+    if (!legacy && (d.status === 'draft' || d.status === 'rejected')) {
       if (can(conf.permEdit)) actions.push(`<button class="btn" onclick="closeDialog();openDocForm('${key}',${d.id})">编辑</button>`);
       actions.push(`<button class="btn primary" onclick="submitDoc(${d.id},'${key}')">提交审批</button>`);
     }
-    if (d.status === 'pending' && can(conf.permAudit)) {
+    if (!legacy && d.status === 'pending' && can(conf.permAudit)) {
       actions.push(`<button class="btn" onclick="rejectDoc(${d.id},'${key}')">驳回</button>`);
       actions.push(`<button class="btn primary" onclick="approveDoc(${d.id},'${key}')">审核通过</button>`);
     }
-    if (d.status === 'approved') {
+    if (!legacy && d.status === 'approved') {
       if (key === 'out' && can('outbound.invoice')) actions.push(`<button class="btn" onclick="toggleInvoice(${d.id},${d.invoice_status},'${key}')">${d.invoice_status ? '取消开票' : '标记已开票'}</button>`);
       if (['out', 'sret'].includes(key) && can('payment.receive')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalAmount},${d.paid_amount || 0},'receive','${key}')">登记收款</button>`);
       if (['in', 'pret'].includes(key) && can('payment.pay')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalAmount},${d.paid_amount || 0},'pay','${key}')">登记付款</button>`);
@@ -1174,6 +1177,7 @@ async function openDocDetail(key, id) {
       body: `
         <div style="display:flex;gap:12px;align-items:center;margin-bottom:16px">
           ${statusTag(d.status)}
+          ${legacy ? '<span class="tag mute" title="老系统迁移的历史单据，只读，不影响库存与应收">历史单据</span>' : ''}
           ${key !== 'in' && key !== 'pret' ? payTag(d.pay_status) : ''}
           ${key === 'out' && d.invoice_status ? '<span class="tag info">已开票</span>' : key === 'out' ? '<span class="tag mute">未开票</span>' : ''}
         </div>
