@@ -1,24 +1,118 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul
+setlocal enabledelayedexpansion
 cd /d "%~dp0"
-title ä¸‡æ¥¼è¿›é”€å­˜ - è¿ç§»æ•°æ®é¢„è§ˆï¼ˆæ¼”ç¤ºåº“ï¼‰
-
-echo.
-echo  ==========================================
-echo     è¿ç§»æ•°æ®é¢„è§ˆæœåŠ¡ï¼ˆä¸å½±å“æ­£å¼åº“ï¼‰
-echo  ==========================================
-echo   æœ¬æœºè®¿é—®ï¼š http://localhost:3100
-echo   è´¦å· hnwlï¼Œå¯†ç è§ .env.migrate é‡Œçš„ MIG_PASSWORD
-echo   è¿™æ˜¯è¿ç§»æ•°æ®çš„æ¼”ç¤ºåº“ï¼Œéšä¾¿ç‚¹ï¼›å…³æ‰çª—å£ = åœæ­¢æœåŠ¡
-echo  ==========================================
-echo.
+title ÍòÂ¥½øÏú´æ - Ç¨ÒÆÊı¾İÔ¤ÀÀ£¨ÑİÊ¾¿â£©
 
 set "PORT=3100"
 set "WL_DATA_DIR=data\migrate\build"
 
-node --disable-warning=ExperimentalWarning scripts\start-preview.js
+echo.
+echo  ==========================================
+echo     Ç¨ÒÆÊı¾İÔ¤ÀÀ·şÎñ£¨¶ÀÁ¢ÑİÊ¾¿â£©
+echo  ==========================================
+echo.
+
+REM ---------- 1. ²éÕÒ Node.js ----------
+set "NODE_EXE="
+for /f "delims=" %%i in ('where node 2^>nul') do if not defined NODE_EXE set "NODE_EXE=%%i"
+if not defined NODE_EXE if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
+if not defined NODE_EXE if exist "%ProgramFiles(x86)%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles(x86)%\nodejs\node.exe"
+if not defined NODE_EXE if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "NODE_EXE=%LOCALAPPDATA%\Programs\nodejs\node.exe"
+if not defined NODE_EXE goto :no_node
+
+for /f "tokens=1 delims=." %%v in ('"%NODE_EXE%" --version') do set "NODE_MAJOR=%%v"
+set "NODE_MAJOR=!NODE_MAJOR:v=!"
+set "WARNFLAG="
+if !NODE_MAJOR! GEQ 21 set "WARNFLAG=--disable-warning=ExperimentalWarning"
+
+REM ---------- 2. ¼ì²éÎÄ¼şÊÇ·ñÆëÈ« ----------
+if not exist "src\server\server.js" goto :no_src
+if not exist "scripts\start-preview.js" goto :no_preview
+if not exist "%WL_DATA_DIR%\wanlou.db" goto :no_db
+
+REM ---------- 3. ¶Ë¿Ú±»Õ¼ÓÃÊ±ÏÈ¹Øµô¾É·şÎñ ----------
+set "BUSY="
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr /r /c:":%PORT% .*LISTENING"') do if not defined BUSY set "BUSY=%%p"
+if not defined BUSY goto :start
+
+echo  [ÌáÊ¾] ¶Ë¿Ú %PORT% ÒÑ±»½ø³Ì %BUSY% Õ¼ÓÃ£¬ÕıÔÚ¹Ø±Õ¾É·şÎñ...
+taskkill /PID %BUSY% /T /F >nul 2>&1
+ping -n 3 127.0.0.1 >nul
+echo  ¾É·şÎñÒÑ¹Ø±Õ¡£
+echo.
+
+:start
+echo  ------------------------------------------
+echo   ±¾»ú·ÃÎÊ£º http://localhost:%PORT%
+echo.
+echo   Í¬Ò»¾ÖÓòÍøµÄÆäËûµçÄÔ / ÊÖ»ú·ÃÎÊ£º
+for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4" ^| findstr /v "169.254"') do (
+  set "IP=%%a"
+  set "IP=!IP: =!"
+  if defined IP echo      http://!IP!:%PORT%
+)
+echo  ------------------------------------------
+echo   ÕâÊÇÇ¨ÒÆÊı¾İµÄÑİÊ¾¿â£¬Ëæ±ãµã¡¢Ëæ±ãÊÔ
+echo   ²»Ó°ÏìÕıÊ½¿â data\wanlou.db£¨ÄÇÊÇ 3000 ¶Ë¿ÚÄÇÌ×£©
+echo   ÕËºÅ hnwl£¬ÃÜÂë¼û .env.migrate ÀïµÄ MIG_PASSWORD
+echo.
+echo   Çë±£³Ö±¾´°¿Ú´ò¿ª£¬¹Ø±Õ´°¿Ú = Í£Ö¹·şÎñ
+echo  ------------------------------------------
+echo.
+
+chcp 65001 >nul
+"%NODE_EXE%" %WARNFLAG% scripts\start-preview.js
+set "EXITCODE=%ERRORLEVEL%"
+chcp 936 >nul
+
+set "LEFT="
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr /r /c:":%PORT% .*LISTENING"') do if not defined LEFT set "LEFT=%%p"
 
 echo.
-echo  æœåŠ¡å·²åœæ­¢ã€‚è‹¥ä¸Šé¢æŠ¥ readonly databaseï¼Œè¯´æ˜é¢„è§ˆæœåŠ¡å·²åœ¨å¦ä¸€ä¸ªçª—å£è·‘ç€ã€‚
+echo  ------------------------------------------
+if defined LEFT (
+  echo   [ÌáÊ¾] ¶Ë¿Ú %PORT% ÈÔ±»½ø³Ì !LEFT! Õ¼ÓÃ
+  echo   Èç¹ûÍ¬Ê±ÌáÊ¾ readonly database£¬ËµÃ÷Õâ¸ö¿âÒÑ¾­±»ÁíÒ»¸ö´°¿ÚµÄ·şÎñ´ò¿ª£¬
+  echo   ÏÈË«»÷ Í£Ö¹Ô¤ÀÀ.bat ¹ØµôËü£¬ÔÙÖØĞÂÆô¶¯¡£
+) else (
+  if not "%EXITCODE%"=="0" (
+    echo   [ÒÑÍË³ö] ÍË³öÂë %EXITCODE%
+    echo   ÈôÌáÊ¾ readonly database£¬Í¨³£ÊÇÉÏ´Î·şÎñ»¹Ã»ÍêÈ«ÍË³ö£¬ÔÙÆô¶¯Ò»´Î¼´¿É¡£
+  ) else (
+    echo   ·şÎñÒÑÍ£Ö¹¡£
+  )
+)
+echo  ------------------------------------------
 echo.
 pause
+exit /b %EXITCODE%
+
+:no_db
+echo  [´íÎó] ÕÒ²»µ½ %WL_DATA_DIR%\wanlou.db
+echo.
+echo         Ç¨ÒÆ¿â»¹Ã»Éú³É£¬ÇëÏÈÖ´ĞĞ£º
+echo           node scripts\migrate\04-import.js
+echo.
+pause
+exit /b 1
+
+:no_preview
+echo  [´íÎó] ÕÒ²»µ½ scripts\start-preview.js£¬ÇëÈ·ÈÏÎÄ¼şÍêÕû
+echo.
+pause
+exit /b 1
+
+:no_src
+echo  [´íÎó] ÕÒ²»µ½ src\server\server.js
+echo         Çë°Ñ±¾ÎÄ¼ş·Åµ½ÏîÄ¿¸ùÄ¿Â¼£¨ºÍ src ÎÄ¼ş¼ĞÍ¬¼¶£©
+echo.
+pause
+exit /b 1
+
+:no_node
+echo  [´íÎó] ÕâÌ¨µçÄÔÃ»ÓĞÕÒµ½ Node.js
+echo         ÇëÏÈ°²×° Node.js 18 »ò¸ü¸ß°æ±¾£ºhttps://nodejs.org
+echo.
+pause
+exit /b 1

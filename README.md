@@ -290,12 +290,15 @@ node scripts/migrate/06-switch.js --yes   # 备份并替换线上库
 
 ### 预览迁移数据 vs 正式使用
 
-| 场景 | 怎么起 | 数据 |
-|---|---|---|
-| 正式使用 | 双击 `启动系统.bat` | `data/wanlou.db`，端口 3000 |
-| 预览迁移结果 | 双击 `启动预览（迁移数据）.bat`，或 `node scripts/start-preview.js` | `data/migrate/build/wanlou.db`，端口 3100 |
+| 场景 | 启动 | 停止 | 数据 / 端口 |
+|---|---|---|---|
+| 正式使用 | 双击 `启动系统.bat` | 双击 `停止系统.bat` | `data/wanlou.db`，3000 |
+| 预览迁移结果 | 双击 `启动预览（迁移数据）.bat` | 双击 `停止预览.bat` | `data/migrate/build/wanlou.db`，3100 |
 
 预览库是独立的一份数据，随便点、随便试，怎么折腾都不影响正式库。要换端口用 `PORT=3101 node scripts/start-preview.js`。
+
+两个 bat 做的事：找到 Node（PATH 里没有就试常见安装路径）→ 检查 `wanlou.db` 是否存在 → 3100 被占用时先关掉旧进程 →
+启动 `scripts/start-preview.js` → 窗口保持打开，关窗口即停服。停止脚本会确认 PID 和进程名再动手，避免误杀。
 
 `scripts/start-preview.js` 会顺手处理一个常见故障：上次进程被强杀后 `wanlou.db-wal` / `-shm` 会留在目录里，
 SQLite 会退化成只读打开，启动时报 `attempt to write a readonly database`（看起来像数据库坏了）。
