@@ -732,8 +732,9 @@ page('inventory', () => {
       widthCell = '<td></td>';
     }
     // 操作按钮：所有物料都有"流水"，只有胶带母卷（sub_unit='mm'）才显示"母卷明细"
-    const logBtn = can('inventory.log') ? `<button class="btn sm" onclick="openInventoryLog(${r.material_id},'${esc(r.name)}')">流水</button>` : '';
-    const rollBtn = (r.type === 'master' && r.sub_unit === 'mm') ? `<button class="btn sm" onclick="openRolls(${r.material_id},'${esc(r.name)}')">母卷明细</button>` : '';
+    // 只传 id，名称和品牌型号让被调函数从列表里取，避免物料名带引号把 onclick 写断
+    const logBtn = can('inventory.log') ? `<button class="btn sm" onclick="openInventoryLog(${r.material_id})">流水</button>` : '';
+    const rollBtn = (r.type === 'master' && r.sub_unit === 'mm') ? `<button class="btn sm" onclick="openRolls(${r.material_id})">母卷明细</button>` : '';
     return `<tr>
     <td class="mono">${esc(r.code)}</td>
     <td>${esc(r.brand || '')}</td>
@@ -808,7 +809,8 @@ async function loadInventory(reset) {
 }
 
 async function openRolls(materialId, name) {
-  BaseState.rollsMat = { id: materialId, name };
+  const row = (BaseState.inv?.list || []).find(x => x.material_id === materialId);
+  BaseState.rollsMat = { id: materialId, name: name || row?.name || '' };
   await loadRolls(true);
 }
 
@@ -908,7 +910,9 @@ async function loadLogs(reset) {
 }
 
 async function openInventoryLog(materialId, name) {
-  BaseState.invLogMat = { id: materialId, name };
+  const row = (BaseState.inv?.list || []).find(x => x.material_id === materialId)
+    || (BaseState.materialOptions || []).find(x => x.id === materialId);
+  BaseState.invLogMat = { id: materialId, name: name || row?.name || '' };
   await loadInventoryLog(true);
 }
 
