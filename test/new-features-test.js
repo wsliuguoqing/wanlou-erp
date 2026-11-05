@@ -277,6 +277,39 @@ async function loginAs(username, password) {
   const planXlsx = await download('/api/replenish/export?days=30');
   assert(planXlsx.status === 200 && planXlsx.size > 1000, '补货计划可导出 Excel');
 
+  /* ---------- 6.5 含税 / 不含税 ---------- */
+  {
+    // 含税录入：113 × 2 = 226 含税，13% 税率 -> 不含税 200 + 税额 26
+    const dIncl = await api('/api/docs/out', 'POST', {
+      warehouse_id: wh.id, partner_id: cust.id, doc_date: '2026-11-05',
+      tax_mode: 'incl', tax_rate: 13,
+      items: [{ material_id: matA.id, qty: 2, price: 113 }]
+    });
+    const incl = await api('/api/docs/out/' + dIncl.id);
+    assert(incl.tax_mode === 'incl' && incl.total_amount === 200 && incl.total_tax === 26,
+      `含税单拆出不含税 200 / 税额 26（实际 ${incl.total_amount} / ${incl.total_tax}）`);
+    assert(incl.items[0].price === 100 && incl.items[0].price_tax === 113,
+      '含税单同时保留不含税单价 100 和含税单价 113');
+
+    // 不含税录入：100 × 2 + 13% = 226，与含税单结果一致
+    const dExcl = await api('/api/docs/out', 'POST', {
+      warehouse_id: wh.id, partner_id: cust.id, doc_date: '2026-11-05',
+      tax_mode: 'excl', tax_rate: 13,
+      items: [{ material_id: matA.id, qty: 2, price: 100 }]
+    });
+    const excl = await api('/api/docs/out/' + dExcl.id);
+    assert(excl.tax_mode === 'excl' && excl.total_amount === 200 && excl.total_tax === 26,
+      '不含税单按 13% 算出同样税额');
+    assert(excl.items[0].price_tax === 113, '不含税单也能还原含税单价');
+
+    // 应收按含税合计结算（客户实际付的是含税金额）
+    await api('/api/docs/' + dExcl.id + '/approve', 'POST');
+    const custAfter = await api('/api/customers?keyword=' + encodeURIComponent('报价客户' + ts));
+    const cRow = custAfter.list.find(x => x.id === cust.id);
+    assert(cRow && Number(cRow.receivable) >= 226,
+      `应收余额按含税合计累计（当前 ${cRow && cRow.receivable}）`);
+  }
+
   /* ---------- 7. 销售数据隔离 ---------- */
   token = await loginAs(salesUser, salesPwd);
   const salesQuotes = await api('/api/quotes?page=1&size=100');

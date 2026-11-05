@@ -403,9 +403,11 @@ function totalStock(materialId, warehouseId) {
  *  算进去会得到「历史全部未收」的假数字。应收从切换日起算。 */
 function receivableMap() {
   const map = new Map();
-  const outs = db.prepare(`SELECT partner_id, SUM(total_amount) s FROM docs
+  // 应收按**含税合计**结算（total_amount + total_tax），客户实际付的是含税金额；
+  // total_amount 本身是不含税，用于毛利和报表口径。历史单据仍然排除。
+  const outs = db.prepare(`SELECT partner_id, SUM(total_amount + COALESCE(total_tax,0)) s FROM docs
                            WHERE type='OUT' AND status='approved' AND COALESCE(legacy,0)=0 GROUP BY partner_id`).all();
-  const rets = db.prepare(`SELECT partner_id, SUM(total_amount) s FROM docs
+  const rets = db.prepare(`SELECT partner_id, SUM(total_amount + COALESCE(total_tax,0)) s FROM docs
                            WHERE type='SRET' AND status='approved' AND COALESCE(legacy,0)=0 GROUP BY partner_id`).all();
   const pays = db.prepare(`SELECT partner_id, SUM(amount) s FROM payments
                            WHERE type='receive' GROUP BY partner_id`).all();
@@ -418,9 +420,9 @@ function receivableMap() {
  *  同样不计入老系统迁来的历史单据，口径同上。 */
 function payableMap() {
   const map = new Map();
-  const ins = db.prepare(`SELECT partner_id, SUM(total_amount) s FROM docs
+  const ins = db.prepare(`SELECT partner_id, SUM(total_amount + COALESCE(total_tax,0)) s FROM docs
                           WHERE type='IN' AND status='approved' AND COALESCE(legacy,0)=0 GROUP BY partner_id`).all();
-  const rets = db.prepare(`SELECT partner_id, SUM(total_amount) s FROM docs
+  const rets = db.prepare(`SELECT partner_id, SUM(total_amount + COALESCE(total_tax,0)) s FROM docs
                            WHERE type='PRET' AND status='approved' AND COALESCE(legacy,0)=0 GROUP BY partner_id`).all();
   const pays = db.prepare(`SELECT partner_id, SUM(amount) s FROM payments
                            WHERE type='pay' GROUP BY partner_id`).all();

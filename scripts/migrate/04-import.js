@@ -362,11 +362,11 @@ const STATUS_MAP = { '1': 'approved', '0': 'pending', '-1': 'rejected' };
 const staffIdByName = new Map(stage.users.rows.map((r) => [t(r.cells[1]), r.id]));
 
 const insDoc = db.prepare(`INSERT INTO docs(type,sn,doc_date,partner_id,warehouse_id,contract_sn,
-  salesperson_id,status,total_amount,total_cost,paid_amount,pay_status,invoice_status,carrier,
+  salesperson_id,status,total_amount,total_cost,total_tax,tax_mode,tax_rate,paid_amount,pay_status,invoice_status,carrier,
   receiver,receiver_phone,receiver_addr,remark,created_by,created_at,submitted_at,audited_by,
-  audited_at,audit_reason,legacy) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`);
+  audited_at,audit_reason,legacy) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`);
 const insDocItem = db.prepare(`INSERT INTO doc_items(doc_id,material_id,qty,price,amount,cost_price,
-  cost_amount,batch_no,remark) VALUES (?,?,?,?,?,?,?,?,?)`);
+  cost_amount,batch_no,remark,tax_rate,price_tax,amount_tax) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
 
 /** 收货信息老系统是一整串「姓名，电话，地址」，尽量拆回三个字段 */
 function splitReceiver(raw) {
@@ -425,15 +425,18 @@ if (fs.existsSync(DDIR)) {
       const auditedBy = pass ? userMap[staffIdByName.get(t(pass.audit_staff))] || null : null;
       const auditReason = deny ? t(deny.audit_reason) : '';
 
-      // 金额：不含税为准，含税写备注
+      // 金额：total_amount 存不含税（成本/毛利口径），税额单独存 total_tax。
+      // 老系统开单时按含税价录入的最多（价税合计是业务员实际填的那个数），
+      // 所以税率大于 0 的历史单据按「含税」口径展示，单面看到的就是当年的数。
       const amount = num(j.no_tax_sum_price);
       const cost = kind === 'out' ? num(j.no_tax_sum_cost) : 0;
       const taxAmount = num(j.tax_sum_price);
       const taxRate = num(j.tax_rate);
+      const totalTax = round2(taxAmount - amount);
+      const taxMode = taxRate > 0 ? 'incl' : 'excl';
 
       const meta = [];
       meta.push(`老系统迁移单据（原单号 ${sn}，${kind === 'in' ? '入库' : '出库'}）`);
-      if (taxAmount) meta.push(`含税合计 ${taxAmount.toFixed(2)} 元${taxRate ? `（税率 ${taxRate}%）` : ''}`);
       const origType = kind === 'in' ? t(j.storage_in_type_show) : t(j.storage_out_type_show);
       if (origType && origType !== (kind === 'in' ? '正常入库' : '正常出库')) meta.push(`原单类型：${origType}`);
       if (kind === 'out' && t(j.invoice_status_show)) meta.push(`开票：${t(j.invoice_status_show)}`);
@@ -445,7 +448,7 @@ if (fs.existsSync(DDIR)) {
       const di = insDoc.run(
         type, sn, date, partnerId, WID,
         t(kind === 'in' ? j.purchase_contract_sn : j.sale_contract_sn) || null,
-        salesId, status, round2(amount), round2(cost), 0, 'unpaid',
+        salesId, status, round2(amount), round2(cost), totalTax, taxMode, round2(taxRate), 0, 'unpaid',
         Number(j.invoice_status) || 0,
         kind === 'out' ? t(j.logistics_company) : '',
         rc.name, rc.phone, rc.addr,
@@ -472,9 +475,13 @@ if (fs.existsSync(DDIR)) {
         const price = num(d.no_tax_unit_price);
         const lineAmt = num(d.no_tax_sum_price);
         const lineCost = kind === 'out' ? num(d.no_tax_sum_cost) : 0;
+        // 行级含税价与税额也一并存下来，单面上才能按含税口径还原当时的单价
+        const priceTax = num(d.tax_unit_price);
+        const lineTax = round2(num(d.tax_sum_price) - lineAmt);
         insDocItem.run(docId, mid, qty, price, lineAmt,
           qty ? round2(lineCost / qty) : 0, lineCost,
-          '', t(d.remark) || '');
+          '', t(d.remark) || '',
+          round2(num(d.tax_rate) || taxRate), priceTax, lineTax);
         docStat.items++;
       }
 

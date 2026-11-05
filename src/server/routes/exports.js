@@ -107,9 +107,11 @@ function docSheet({ doc, conf, partner, items, warehouse, creator, auditor, sale
   }
   rows.push(blank());
 
+  // 含税单导出的价和金额跟单面一致，别让 Excel 和打印件对不上
+  const taxIncl = doc.tax_mode === 'incl';
   const head = isOut
     ? ['序号', '产品', '型号 / 规格', '数量', '单位', '备注', '出库仓库']
-    : ['序号', '产品', '型号 / 规格', '数量', '单位', ...(withPrice ? ['单价', '总价'] : []), '备注', '入库仓库'];
+    : ['序号', '产品', '型号 / 规格', '数量', '单位', ...(withPrice ? [`${taxIncl ? '含税' : '不含税'}单价`, `${taxIncl ? '含税' : '不含税'}总价`] : []), '备注', '入库仓库'];
   rows.push(head.map(h => ({ v: h, s: S.head })));
 
   const isReturn = doc.type === 'SRET' || doc.type === 'PRET';
@@ -119,7 +121,12 @@ function docSheet({ doc, conf, partner, items, warehouse, creator, auditor, sale
   items.forEach((it, i) => {
     const split = exportSplitQuantity(it, doc.type);
     const qty = sign * Math.abs(Number(it.qty) || 0);
-    const amount = sign * Math.abs(Number(it.amount) || 0);
+    const amount = sign * Math.abs(taxIncl
+      ? (Number(it.amount) || 0) + (Number(it.amount_tax) || 0)
+      : (Number(it.amount) || 0));
+    const price = taxIncl
+      ? (Number(it.price_tax) || Number(it.price) || 0)
+      : (Number(it.price) || 0);
     qtySum += qty;
     amtSum += amount;
     const line = [
@@ -128,7 +135,7 @@ function docSheet({ doc, conf, partner, items, warehouse, creator, auditor, sale
       { v: exportMaterialModelSpec(it), s: S.text },
       { v: split ? `${split.whole} ${it.unit} + ${split.loose} ${it.sub_unit}` : qty, s: split ? S.text : S.int },
       { v: split ? it.sub_unit : (it.unit || ''), s: S.text },
-      ...(withPrice ? [{ v: Number(it.price) || 0, s: S.num }, { v: amount, s: S.num }] : []),
+      ...(withPrice ? [{ v: price, s: S.num }, { v: amount, s: S.num }] : []),
       { v: exportRemark(it), s: S.text },
       { v: warehouse, s: S.text }
     ];

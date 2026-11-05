@@ -171,8 +171,13 @@ async function lookupOrigin() {
       return toast(`单号 ${sn} 是${d.doc.type === 'OUT' ? '出库单' : d.doc.type === 'IN' ? '入库单' : '其他单据'}，不能用于本类型退货`, 'err');
     }
     RetDraft.origin = d.doc;
-    // 默认全退：数量预填为可退数量
-    RetDraft.items = d.items.map(it => ({ ...it, ret_qty: it.returnable }));
+    // 默认全退：数量预填为可退数量；含税原单按含税价展示
+    const incl = d.doc.tax_mode === 'incl';
+    RetDraft.items = d.items.map(it => ({
+      ...it,
+      price: incl ? (Number(it.price_tax) || Number(it.price) || 0) : it.price,
+      ret_qty: it.returnable
+    }));
     renderReturnBody();
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -181,6 +186,10 @@ function renderReturnBody() {
   const o = RetDraft.origin;
   const key = RetDraft.key;
   const canRet = RetDraft.items.some(it => it.returnable > 0);
+  // 原单是含税单，退货也按含税价看，冲回金额才对得上客户账
+  const taxIncl = o.tax_mode === 'incl';
+  const originTotal = Number(o.total_amount) || 0;
+  const originIncl = Math.round((originTotal + (Number(o.total_tax) || 0)) * 100) / 100;
 
   const rows = RetDraft.items.map((it, i) => {
     const isMaster = it.material_type === 'master';
@@ -211,13 +220,13 @@ function renderReturnBody() {
   document.getElementById('ret-body').innerHTML = `
     <div class="banner" style="margin-bottom:12px">
       原单 <b class="mono">${esc(o.sn)}</b> · ${esc(o.doc_date)} · ${esc(o.partner_name)}
-      · 仓库 ${esc(o.warehouse_name)} · 原金额 <b>${money(o.total_amount)}</b>
+      · 仓库 ${esc(o.warehouse_name)} · 原金额 <b>${money(taxIncl ? originIncl : originTotal)}</b>${taxIncl ? '<span class="hint">（含税）</span>' : ''}
     </div>
     <table class="items">
       <thead><tr>
         <th style="width:34px"></th><th>物料</th>
         <th class="r">原数量</th><th class="r">已退</th><th class="r">可退</th>
-        <th class="r">本次退</th><th class="r">单价</th><th class="r">退货金额</th>
+        <th class="r">本次退</th><th class="r">${taxIncl ? '含税单价' : '单价'}</th><th class="r">退货金额</th>
       </tr></thead>
       <tbody>${rows.join('')}</tbody>
     </table>
@@ -301,6 +310,9 @@ async function openDocForm(key, docId) {
     if (docId) doc = await api(`${conf.api}/${docId}`);
 
     Draft.editing = docId || null;
+    // 老单据没有 tax_mode 字段时按不含税看，跟当时录入的口径一致
+    const taxMode = doc ? (doc.tax_mode === 'incl' ? 'incl' : 'excl') : 'excl';
+    const taxRate = doc ? Number(doc.tax_rate) || 0 : 13;
     Draft.data = doc ? {
       doc_date: doc.doc_date, partner_id: doc.partner_id, warehouse_id: doc.warehouse_id,
       contract_sn: doc.contract_sn || '', salesperson_id: doc.salesperson_id,
@@ -308,9 +320,12 @@ async function openDocForm(key, docId) {
       receiver: doc.receiver || '', receiver_phone: doc.receiver_phone || '',
       receiver_addr: doc.receiver_addr || '', remark: doc.remark || '',
       source: doc.source || '',
+      tax_mode: taxMode, tax_rate: taxRate,
       source_text: doc.source && !DOC_SOURCES.includes(doc.source) ? doc.source : '',
       items: doc.items.map(i => {
         const m = Draft.materials.find(x => x.id === i.material_id) || {};
+        // 明细里 price 恒为不含税；含税单要用 price_tax 还原当时填的那个数
+        const entryPrice = taxMode === 'incl' ? (Number(i.price_tax) || Number(i.price) || 0) : i.price;
         if (isSplitPack(m)) {
           const parts = i.qty_whole != null || i.qty_sub != null
             ? { whole: Number(i.qty_whole) || 0, loose: Number(i.qty_sub) || 0 }
@@ -320,13 +335,13 @@ async function openDocForm(key, docId) {
           return {
             material_id: i.material_id,
             qty: itemQuantity({ qty_whole: parts.whole, qty_sub: parts.loose }, m),
-            qty_whole: parts.whole, qty_sub: parts.loose, price: i.price,
+            qty_whole: parts.whole, qty_sub: parts.loose, price: entryPrice,
             price_basis: key === 'in' ? (i.price_basis || 'pack') : '',
             cut_width: i.cut_width || 0, remark: i.remark || ''
           };
         }
         return {
-          material_id: i.material_id, qty: i.qty, price: i.price,
+          material_id: i.material_id, qty: i.qty, price: entryPrice,
           cut_width: i.cut_width || 0, remark: i.remark || ''
         };
       })
@@ -334,7 +349,7 @@ async function openDocForm(key, docId) {
       doc_date: todayStr(), partner_id: '', warehouse_id: Draft.warehouses[0]?.id || '',
       contract_sn: '', salesperson_id: App.user.id, invoice_status: 0,
       carrier: '', receiver: '', receiver_phone: '', receiver_addr: '', remark: '',
-      source: '', source_text: '',
+      source: '', source_text: '', tax_mode: 'incl', tax_rate: 13,
       items: []
     };
 
@@ -357,6 +372,10 @@ function renderDocForm(key) {
   // 明细表列数：编号、品牌、物料、规格型号、数量、单价、金额、删除 8 列打底，
   // 分切宽度 1 列、成本 2 列按需加。空状态行和「添加物料」行的 colspan 必须跟着变。
   const colCount = 8 + (showCutCol ? 1 : 0) + (showCost ? 2 : 0);
+  // 含税口径：老系统开单前先选含税/不含税再填税率，单面金额跟填的口径一致
+  const taxMode = d.tax_mode === 'incl' ? 'incl' : 'excl';
+  const taxRate = Number(d.tax_rate) || 0;
+  const taxWord = taxMode === 'incl' ? '含税' : '不含税';
 
   const itemRows = d.items.map((it, i) => {
     const m = Draft.materials.find(x => x.id === Number(it.material_id)) || {};
@@ -422,15 +441,8 @@ function renderDocForm(key) {
     </tr>`;
   }).join('');
 
-  const totals = d.items.reduce((a, it) => {
-    const m = Draft.materials.find(x => x.id === Number(it.material_id)) || {};
-    const quantity = itemQuantity(it, m);
-    const amt = itemAmount(m, it, key);
-    const cp = computeCostPrice(m, it, key);
-    a.amount += amt; a.cost += cp * quantity;
-    return a;
-  }, { amount: 0, cost: 0 });
-  const profit = totals.amount - totals.cost;
+  const totals = docTotals(key);
+  const profit = totals.net - totals.cost;
 
   const body = `
     <div class="form-grid" style="margin-bottom:18px">
@@ -447,6 +459,14 @@ function renderDocForm(key) {
         </select></div>
       <div class="field"><label>合同号</label>
         <input class="inp" value="${esc(d.contract_sn)}" oninput="Draft.data.contract_sn=this.value"></div>
+      <div class="field"><label>计价方式 *</label>
+        <select class="inp" onchange="changeDocTaxMode(this.value,'${key}')">
+          <option value="incl" ${taxMode === 'incl' ? 'selected' : ''}>含税（按含税价填写）</option>
+          <option value="excl" ${taxMode === 'excl' ? 'selected' : ''}>不含税（按不含税价填写）</option>
+        </select></div>
+      <div class="field"><label>税率 %</label>
+        <input class="inp num" type="number" min="0" max="100" step="0.01" value="${taxRate}"
+          oninput="onlyPositive(this,2);changeDocTaxRate(this.value,'${key}')" onblur="normalizeNum(this)"></div>
       ${key === 'out' ? `<div class="field"><label>客户来源</label>
         <select class="inp" onchange="changeDocSource(this.value,'${key}')">
           <option value="">未填写</option>
@@ -478,8 +498,8 @@ function renderDocForm(key) {
         <th style="width:150px">规格型号</th>
         ${showCutCol ? '<th class="r">分切宽度</th>' : ''}
         <th class="r qty-th">数量</th>
-        <th class="r">单价</th>
-        <th class="r">金额</th>
+        <th class="r">${taxWord}单价</th>
+        <th class="r">${taxWord}金额</th>
         ${showCost ? '<th class="r">成本单价</th><th class="r">成本金额</th>' : ''}
         <th></th>
       </tr></thead>
@@ -495,10 +515,12 @@ function renderDocForm(key) {
       </tbody>
     </table>
 
-    <div class="totals-area" style="display:flex;justify-content:flex-end;gap:28px;padding:14px 4px 2px;border-top:1px solid var(--line-2);margin-top:8px">
-      ${showCost ? `<div style="text-align:right"><div class="hint">成本合计</div><b class="num">${money(totals.cost)}</b></div>
-      <div style="text-align:right"><div class="hint">毛利</div><b class="num" style="color:${profit >= 0 ? 'var(--brand)' : 'var(--rust)'}">${money(profit)}</b></div>` : ''}
-      <div style="text-align:right"><div class="hint">${key === 'in' || key === 'pret' ? '采购金额合计' : '金额合计'}</div><b class="num" style="font-size:17px">${money(totals.amount)}</b></div>
+    <div class="totals-area" style="display:flex;justify-content:flex-end;align-items:flex-end;gap:28px;padding:14px 4px 2px;border-top:1px solid var(--line-2);margin-top:8px">
+      ${showCost ? `<div style="text-align:right"><div class="hint">成本合计（不含税）</div><b class="num tot-cost">${money(totals.cost)}</b></div>
+      <div style="text-align:right"><div class="hint">毛利（不含税）</div><b class="num tot-profit" style="color:${profit >= 0 ? 'var(--brand)' : 'var(--rust)'}">${money(profit)}</b></div>` : ''}
+      <div style="text-align:right"><div class="hint">不含税合计</div><b class="num tot-net" style="font-size:${taxMode === 'excl' && taxRate > 0 ? '17px' : '14px'}">${money(totals.net)}</b></div>
+      <div style="text-align:right"><div class="hint tot-tax-label">税额（${taxRate}%）</div><b class="num tot-tax" style="color:var(--muted)">${money(totals.tax)}</b></div>
+      <div style="text-align:right"><div class="hint">含税合计</div><b class="num tot-incl" style="font-size:${taxMode === 'incl' && taxRate > 0 ? '17px' : '14px'}">${money(totals.incl)}</b></div>
     </div>
 
     <div class="field" style="margin-top:16px"><label>备注</label>
@@ -613,6 +635,24 @@ function itemQuantity(it, m) {
   return Number(it.qty) || 0;
 }
 
+/* ---------- 含税 / 不含税 ---------- */
+/** 单据当前的录入口径：含税单按含税价填，单面就显示含税金额 */
+function docTaxMode() { return Draft.data && Draft.data.tax_mode === 'incl' ? 'incl' : 'excl'; }
+function docTaxRate() { return Number(Draft.data && Draft.data.tax_rate) || 0; }
+function taxFactor(rate) { return 1 + (Number(rate) || 0) / 100; }
+
+/** 把录入金额拆成 不含税 / 税额 / 含税 三份。
+ *  含税录入时用「含税 - 不含税」定义税额，保证两者相加正好等于客户看到的数。 */
+function splitTax(amount, mode, rate) {
+  const amt = Math.round((Number(amount) || 0) * 100) / 100;
+  if (mode === 'incl' && rate > 0) {
+    const net = Math.round(amt / taxFactor(rate) * 100) / 100;
+    return { net, tax: Math.round((amt - net) * 100) / 100, incl: amt };
+  }
+  const tax = Math.round(amt * (Number(rate) || 0) / 100 * 100) / 100;
+  return { net: amt, tax, incl: Math.round((amt + tax) * 100) / 100 };
+}
+
 function itemAmount(m, it, key) {
   const quantity = itemQuantity(it, m);
   if (isSplitPack(m) && (key === 'in' || key === 'pret')) {
@@ -626,13 +666,14 @@ function itemAmount(m, it, key) {
 }
 
 function itemPriceLabel(m, it, key) {
-  if (!isSplitPack(m)) return key === 'in' || key === 'pret' ? '进货单价' : '销售单价';
+  const tax = docTaxMode() === 'incl' ? '含税' : '不含税';
+  if (!isSplitPack(m)) return `${tax}${key === 'in' || key === 'pret' ? '进货单价' : '销售单价'}`;
   if (key === 'in') {
     const perSubUnit = it.price_basis ? it.price_basis === 'sub' : Number(it.qty_sub) > 0;
-    return perSubUnit ? `采购单价/${m.sub_unit}` : `采购单价/${m.unit}`;
+    return `${tax}采购单价/${perSubUnit ? m.sub_unit : m.unit}`;
   }
-  if (key === 'pret') return `采购单价/${it.price_basis === 'sub' ? m.sub_unit : m.unit}`;
-  return `销售单价/${m.sub_unit}`;
+  if (key === 'pret') return `${tax}采购单价/${it.price_basis === 'sub' ? m.sub_unit : m.unit}`;
+  return `${tax}销售单价/${m.sub_unit}`;
 }
 
 function splitQtyParts(total, m) {
@@ -742,34 +783,73 @@ function setItem(i, field, val, key) {
   updateTotals(key);
 }
 
-function updateTotals(key) {
-  const totals = Draft.data.items.reduce((a, it) => {
+/** 汇总：不含税合计 / 税额 / 含税合计 三个口径一次算清，成本与毛利固定按不含税 */
+function docTotals(key) {
+  const mode = docTaxMode();
+  const rate = docTaxRate();
+  const t = { net: 0, tax: 0, incl: 0, cost: 0 };
+  for (const it of Draft.data.items) {
     const m = Draft.materials.find(x => x.id === Number(it.material_id)) || {};
-    const quantity = itemQuantity(it, m);
-    const amt = itemAmount(m, it, key);
-    const cp = computeCostPrice(m, it, key);
-    a.amount += amt; a.cost += cp * quantity;
-    return a;
-  }, { amount: 0, cost: 0 });
-  const profit = totals.amount - totals.cost;
+    const s = splitTax(itemAmount(m, it, key), mode, rate);
+    t.net += s.net; t.tax += s.tax; t.incl += s.incl;
+    t.cost += computeCostPrice(m, it, key) * itemQuantity(it, m);
+  }
+  const r2 = v => Math.round(v * 100) / 100;
+  return { net: r2(t.net), tax: r2(t.tax), incl: r2(t.incl), cost: r2(t.cost) };
+}
+
+/** 切换含税/不含税：单价跟着换算，价税合计保持不变。
+ *  例：含税 113 切到不含税显示 100，客户要付的钱一分不变，只是换个看法。 */
+function changeDocTaxMode(value, key) {
+  const from = docTaxMode();
+  const to = value === 'incl' ? 'incl' : 'excl';
+  const rate = docTaxRate();
+  if (from !== to && rate > 0) {
+    const f = taxFactor(rate);
+    for (const it of Draft.data.items) {
+      const p = Number(it.price);
+      if (!p) continue;
+      it.price = Math.round((from === 'incl' ? p / f : p * f) * 100) / 100;
+    }
+  }
+  Draft.data.tax_mode = to;
+  renderDocForm(key);
+}
+
+function changeDocTaxRate(value, key) {
+  Draft.data.tax_rate = Number(value) || 0;
+  updateTotals(key);
+}
+
+function updateTotals(key) {
+  const totals = docTotals(key);
+  const profit = totals.net - totals.cost;
   const showCost = can('cost.view') && key !== 'in' && key !== 'pret';
+  const mode = docTaxMode();
+  const rate = docTaxRate();
 
   const sumArea = document.querySelector('.totals-area');
   if (!sumArea) return;
 
-  const spans = sumArea.querySelectorAll('b.num');
+  const set = (sel, text) => {
+    const el = sumArea.querySelector(sel);
+    if (el) el.textContent = text;
+  };
   if (showCost) {
-    // 有成本权限: 3个数字 [成本合计, 毛利, 金额合计]
-    if (spans[0]) spans[0].textContent = money(totals.cost);
-    if (spans[1]) {
-      spans[1].textContent = money(profit);
-      spans[1].style.color = profit >= 0 ? 'var(--brand)' : 'var(--rust)';
-    }
-    if (spans[2]) spans[2].textContent = money(totals.amount);
-  } else {
-    // 无成本权限: 只有1个数字 [金额合计]
-    if (spans[0]) spans[0].textContent = money(totals.amount);
+    set('.tot-cost', money(totals.cost));
+    set('.tot-profit', money(profit));
+    const profitEl = sumArea.querySelector('.tot-profit');
+    if (profitEl) profitEl.style.color = profit >= 0 ? 'var(--brand)' : 'var(--rust)';
   }
+  set('.tot-net', money(totals.net));
+  set('.tot-tax', money(totals.tax));
+  set('.tot-incl', money(totals.incl));
+  set('.tot-tax-label', `税额（${rate}%）`);
+  // 当前口径的那一列放大，一眼看出单面主金额是含税还是不含税
+  const netEl = sumArea.querySelector('.tot-net');
+  const inclEl = sumArea.querySelector('.tot-incl');
+  if (netEl) netEl.style.fontSize = mode === 'excl' && rate > 0 ? '17px' : '14px';
+  if (inclEl) inclEl.style.fontSize = mode === 'incl' && rate > 0 ? '17px' : '14px';
 }
 
 
@@ -996,6 +1076,8 @@ async function saveDoc(key, submit) {
     contract_sn: d.contract_sn, salesperson_id: d.salesperson_id || App.user.id,
     invoice_status: d.invoice_status, carrier: d.carrier, receiver: d.receiver,
     receiver_phone: d.receiver_phone, receiver_addr: d.receiver_addr, remark: d.remark,
+    // 含税/不含税是单据级设置，明细里的 price 就是按这个口径填的那个数
+    tax_mode: d.tax_mode === 'incl' ? 'incl' : 'excl', tax_rate: Number(d.tax_rate) || 0,
     source: key === 'out' ? (d.source === '手动填写' ? (d.source_text || '手动填写') : (d.source || '')) : '',
     submit,
     items: d.items.map(i => {
@@ -1032,6 +1114,12 @@ function outDocA4(d) {
   const addr = co.address || App.settings?.company_address || '';
   const tel = co.phone || App.settings?.company_phone || '';
 
+  // 打印用单据实际录入口径的价和金额：含税单打含税价，跟客户手里的单子一致
+  const printIncl = d.tax_mode === 'incl';
+  const printPrice = it => (printIncl ? (Number(it.price_tax) || Number(it.price) || 0) : (Number(it.price) || 0));
+  const printAmount = it => (printIncl
+    ? (Number(it.amount) || 0) + (Number(it.amount_tax) || 0)
+    : (Number(it.amount) || 0));
   const rows = d.items.map((it, i) => `<tr>
     <td class="c">${i + 1}</td>
     <td>${esc(it.material_name)}</td>
@@ -1039,8 +1127,8 @@ function outDocA4(d) {
     <td>${materialModelSpec(it)}</td>
     <td class="c">${esc(it.unit || '')}</td>
     <td class="r">${printItemQuantity(it, 'out')}</td>
-    <td class="r">${money(it.price)}</td>
-    <td class="r">${money(it.amount)}</td>
+    <td class="r">${money(printPrice(it))}</td>
+    <td class="r">${money(printAmount(it))}</td>
     <td>${esc(it.remark || '')}</td>
   </tr>`).join('');
 
@@ -1079,11 +1167,12 @@ function outDocA4(d) {
     <table class="grid">
       <thead><tr><th style="width:38px">序号</th><th>产品名称</th><th style="width:78px">物料编号</th>
         <th style="width:112px">规格型号</th><th style="width:40px">单位</th><th style="width:62px">数量</th>
-        <th style="width:62px">单价</th><th style="width:76px">金额</th><th style="width:84px">备注</th></tr></thead>
+        <th style="width:62px">${printIncl ? '含税单价' : '单价'}</th><th style="width:76px">${printIncl ? '含税金额' : '金额'}</th><th style="width:84px">备注</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="totals keep">
-      <div>合计金额：<b>${money(d.total_amount || 0)}</b></div>
+      <div>合计金额：<b>${money(printIncl ? (Number(d.total_amount) || 0) + (Number(d.total_tax) || 0) : (d.total_amount || 0))}</b>
+        ${Number(d.total_tax) > 0 ? `<span style="font-size:9pt;color:#666">（不含税 ${money(d.total_amount || 0)}，税额 ${money(d.total_tax)}）</span>` : ''}</div>
       <div class="words">金额大写：${esc(d.amount_words || '')}</div>
     </div>
     ${(d.remark || d.source) ? `<div class="notes keep">
@@ -1128,6 +1217,16 @@ async function openDocDetail(key, id) {
     // 只有单里真的有母卷（可拆零）行时才显示分切列；每行都渲染单元格，
     // 否则整进整出的行会少一格，后面所有列都往左错位
     const hasCutCol = key === 'out' && d.items.some(it => it.material_type === 'master');
+    // 单据按当时录入的口径显示：含税单看含税单价/含税金额，不含税单看未税金额
+    const taxMode = d.tax_mode === 'incl' ? 'incl' : 'excl';
+    const taxRate = Number(d.tax_rate) || 0;
+    const taxWord = taxMode === 'incl' ? '含税' : '不含税';
+    const linePrice = it => (taxMode === 'incl'
+      ? (Number(it.price_tax) || Number(it.price) || 0)
+      : (Number(it.price) || 0));
+    const lineAmount = it => (taxMode === 'incl'
+      ? (Number(it.amount) || 0) + (Number(it.amount_tax) || 0)
+      : (Number(it.amount) || 0));
     const items = d.items.map(it => `<tr>
       <td class="mono">${esc(it.material_code || '')}</td>
       <td>${esc(it.material_brand || '—')}</td>
@@ -1136,13 +1235,15 @@ async function openDocDetail(key, id) {
       ${hasCutCol ? `<td class="num">${it.material_type !== 'master' ? '<span class="hint">—</span>'
         : it.cut_width ? it.cut_width + 'mm' : `整${esc(it.unit || '卷')}`}</td>` : ''}
       <td class="num">${formatItemQuantity(it, key)}</td>
-      <td class="r num">${formatItemPrice(it, key)}</td>
-      <td class="r num"><b>${money(it.amount)}</b></td>
+      <td class="r num">${money(linePrice(it))} / ${esc(it.unit || '')}</td>
+      <td class="r num"><b>${money(lineAmount(it))}</b></td>
       ${showCost ? `<td class="r num" style="color:var(--muted)">${formatCostWithUnit(it.cost_price, it)}</td>
       <td class="r num" style="color:var(--muted)">${formatCost(it.cost_amount)}</td>` : ''}
     </tr>`).join('');
 
-    const totalAmount = d.total_amount || 0;
+    const totalAmount = d.total_amount || 0;      // 不含税合计（成本/毛利口径）
+    const totalTax = Number(d.total_tax) || 0;
+    const totalIncl = Math.round((totalAmount + totalTax) * 100) / 100;
     const totalCost = d.total_cost || 0;
     const profit = totalAmount - totalCost;
 
@@ -1172,8 +1273,8 @@ async function openDocDetail(key, id) {
     }
     if (!legacy && d.status === 'approved') {
       if (key === 'out' && can('outbound.invoice')) actions.push(`<button class="btn" onclick="toggleInvoice(${d.id},${d.invoice_status},'${key}')">${d.invoice_status ? '取消开票' : '标记已开票'}</button>`);
-      if (['out', 'sret'].includes(key) && can('payment.receive')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalAmount},${d.paid_amount || 0},'receive','${key}')">登记收款</button>`);
-      if (['in', 'pret'].includes(key) && can('payment.pay')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalAmount},${d.paid_amount || 0},'pay','${key}')">登记付款</button>`);
+      if (['out', 'sret'].includes(key) && can('payment.receive')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalIncl},${d.paid_amount || 0},'receive','${key}')">登记收款</button>`);
+      if (['in', 'pret'].includes(key) && can('payment.pay')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalIncl},${d.paid_amount || 0},'pay','${key}')">登记付款</button>`);
       if (can(conf.permVoid)) actions.push(`<button class="btn danger" onclick="voidDoc(${d.id},'${key}','${esc(d.sn)}')">作废</button>`);
     }
 
@@ -1206,20 +1307,22 @@ async function openDocDetail(key, id) {
         <table class="items">
           <thead><tr><th style="width:96px">编号</th><th style="width:80px">品牌</th><th>物料</th><th style="width:150px">规格型号</th>
             ${hasCutCol ? '<th>分切</th>' : ''}
-            <th class="r">数量</th><th class="r">单价</th><th class="r">金额</th>
+            <th class="r">数量</th><th class="r">${taxWord}单价</th><th class="r">${taxWord}金额</th>
             ${showCost ? '<th class="r">成本单价</th><th class="r">成本金额</th>' : ''}
           </tr></thead>
           <tbody>${items}</tbody>
         </table>
 
-        <div style="display:flex;justify-content:flex-end;gap:30px;padding-top:16px;margin-top:8px;border-top:1px solid var(--line-2)">
-          ${showCost ? `<div><div class="hint">成本合计</div><b class="num">${money(totalCost)}</b></div>
-          <div><div class="hint">毛利 / 毛利率</div><b class="num" style="color:${profit >= 0 ? 'var(--brand)' : 'var(--rust)'}">${money(profit)}
+        <div style="display:flex;justify-content:flex-end;align-items:flex-end;gap:30px;padding-top:16px;margin-top:8px;border-top:1px solid var(--line-2)">
+          ${showCost ? `<div><div class="hint">成本合计（不含税）</div><b class="num">${money(totalCost)}</b></div>
+          <div><div class="hint">毛利 / 毛利率（不含税）</div><b class="num" style="color:${profit >= 0 ? 'var(--brand)' : 'var(--rust)'}">${money(profit)}
             <span style="font-size:12px;font-weight:400">${totalAmount > 0 ? ((profit / totalAmount) * 100).toFixed(2) + '%' : ''}</span></b></div>` : ''}
-          <div><div class="hint">金额合计</div><b class="num" style="font-size:17px">${money(totalAmount)}</b></div>
+          <div><div class="hint">不含税合计</div><b class="num" style="font-size:${taxMode === 'excl' && taxRate > 0 ? '17px' : '14px'}">${money(totalAmount)}</b></div>
+          <div><div class="hint">税额（${taxRate}%）</div><b class="num" style="color:var(--muted)">${money(totalTax)}</b></div>
+          <div><div class="hint">含税合计</div><b class="num" style="font-size:${taxMode === 'incl' && taxRate > 0 ? '17px' : '14px'}">${money(totalIncl)}</b></div>
         </div>
         ${d.remark ? `<div class="hint" style="margin-top:12px">备注：${esc(d.remark)}</div>` : ''}
-        ${d.status === 'approved' && (key === 'out' || key === 'sret') ? `<div class="hint" style="margin-top:12px">已收付款 ${money(d.paid_amount)}，未结 ${money(totalAmount - (d.paid_amount || 0))}</div>` : ''}
+        ${!legacy && d.status === 'approved' && (key === 'out' || key === 'sret') ? `<div class="hint" style="margin-top:12px">已收付款 ${money(d.paid_amount)}，未结 ${money(totalIncl - (d.paid_amount || 0))}（按含税合计）</div>` : ''}
       `,
       footer: `${actions.join('')}<button class="btn" onclick="closeDialog()">关闭</button>`
     });

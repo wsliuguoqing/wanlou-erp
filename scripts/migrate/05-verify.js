@@ -111,7 +111,7 @@ function checkEq(name, actual, expected) {
   /* ---------- 4b. 历史单据 ---------- */
   console.log('===== 4b. 历史单据 =====');
   const DDIR = path.join(STAGE, 'doc-detail');
-  let srcDocs = 0, srcItems = 0, srcAmount = 0, srcCost = 0;
+  let srcDocs = 0, srcItems = 0, srcAmount = 0, srcCost = 0, srcTax = 0, srcTaxDocs = 0;
   const srcSns = new Set();
   if (fs.existsSync(DDIR)) {
     for (const f of fs.readdirSync(DDIR)) {
@@ -121,6 +121,8 @@ function checkEq(name, actual, expected) {
       srcSns.add(sn);
       srcDocs++;
       srcAmount += num(j.no_tax_sum_price);
+      srcTax += num(j.tax_sum_price) - num(j.no_tax_sum_price);
+      if (num(j.tax_rate) > 0) srcTaxDocs++;
       if (f.startsWith('out-')) srcCost += num(j.no_tax_sum_cost);
       srcItems += (j.details || []).length;
     }
@@ -140,6 +142,16 @@ function checkEq(name, actual, expected) {
     // 单号唯一性靠唯一索引保证；这里确认没有重复插入
     check('历史单据单号无重复',
       one('SELECT COUNT(*) c FROM (SELECT sn FROM docs WHERE legacy=1 GROUP BY sn HAVING COUNT(*)>1)').c, 0);
+    // 含税口径：税额按「价税合计 - 不含税合计」逐单落库，含税合计要能还原当年的票面金额
+    check('历史单据税额合计',
+      one('SELECT ROUND(COALESCE(SUM(total_tax),0),2) s FROM docs WHERE legacy=1').s, srcTax, 1);
+    check('历史单据按含税展示的张数（税率>0）',
+      one("SELECT COUNT(*) c FROM docs WHERE legacy=1 AND tax_mode='incl'").c, srcTaxDocs);
+    // 行税额是「行含税 - 行不含税」，多行单据逐行四舍五入会累计几分钱，
+    // 单据头税额以老系统价税合计为准，这里只要求两者一致到 1 元以内。
+    check('历史单据税额与行税额一致（容差 1 元）',
+      one(`SELECT COUNT(*) c FROM docs d WHERE d.legacy=1
+             AND ABS(COALESCE(d.total_tax,0) - (SELECT COALESCE(SUM(i.amount_tax),0) FROM doc_items i WHERE i.doc_id=d.id))>1`).c, 0);
   }
 
   /* ---------- 5. 接口连通 ---------- */

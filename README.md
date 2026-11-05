@@ -127,6 +127,11 @@ test/
 - **收付款**：按单据登记，自动计算未结清余额与结算状态
 - **客户来源**：出库单可标注客户从哪来（淘宝 / 拼多多 / 京东 / 抖音 / 转介绍 / 手动填写），
   出库单列表能按来源筛选，详情页与导出文件里都有
+- **含税 / 不含税**：开单时先选计价方式（默认含税、13%），明细单价按所选口径填写，
+  单面上显示的就是填的那个数；表格下方同时列出「不含税合计 / 税额 / 含税合计」，
+  当前口径放大显示，方便对比。切换计价方式时单价自动换算，价税合计不变
+- **两个口径各管一头**：`total_amount` 永远存不含税（成本、毛利、报表都按它算），
+  税额单独存 `total_tax`；**应收 / 应付按含税合计结算**，因为客户付的是含税金额
 
 ### 报价单
 
@@ -255,7 +260,7 @@ node scripts/migrate/03-extract.js    # 抽取主数据到 data/migrate/stage/�
 node scripts/migrate/03b-extract-docs.js   # 抽取历史单据清单/详情/应收报表（增量、可断点续跑）
 node scripts/migrate/04-import.js     # 映射并导入到全新库 data/migrate/build/
 node scripts/start-preview.js         # 起独立服务预览（默认 3100，指向 data/migrate/build）
-node scripts/migrate/05-verify.js     # 31 项数字校验
+node scripts/migrate/05-verify.js     # 34 项数字校验
 node scripts/migrate/06-switch.js --yes   # 备份并替换线上库
 ```
 
@@ -268,6 +273,8 @@ node scripts/migrate/06-switch.js --yes   # 备份并替换线上库
 - 历史单据导入为**只读档案**（`docs.legacy=1`）：可查、可导出、可打印，但不能改不能审核，
   也不写库存流水——期初数量已经包含历史的净结果，再走一遍会翻倍
 - 应收/应付统计排除历史单据：老系统没有收款记录，算进去会得到「历史全部未收」的假数字
+- 历史单据的税率、税额按老系统原值迁入（`tax_mode`/`tax_rate`/`total_tax`，行级 `price_tax`/`amount_tax`），
+  单面按当年含税口径显示，所以历史单的「含税合计」就是当年的票面金额
 
 ---
 

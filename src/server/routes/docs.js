@@ -222,13 +222,15 @@ function ensureSubMaterial(masterId, width, unitCost, createdBy) {
 /* ---------------- 计算单据合计 ---------------- */
 function calcDoc(docId) {
   const items = db.prepare('SELECT * FROM doc_items WHERE doc_id=?').all(docId);
-  let amount = 0, cost = 0;
+  let amount = 0, cost = 0, tax = 0;
   for (const it of items) {
     amount += Number(it.amount) || 0;
     cost += Number(it.cost_amount) || 0;
+    tax += Number(it.amount_tax) || 0;
   }
-  db.prepare('UPDATE docs SET total_amount=?, total_cost=? WHERE id=?').run(round2(amount), round2(cost), docId);
-  return { amount, cost };
+  db.prepare('UPDATE docs SET total_amount=?, total_cost=?, total_tax=? WHERE id=?')
+    .run(round2(amount), round2(cost), round2(tax), docId);
+  return { amount, cost, tax };
 }
 
 /* ---------------- 保存单据（草稿/提交） ---------------- */
@@ -290,6 +292,22 @@ function saveDoc(ctx, docId, type, submit) {
 
   const docDate = b.doc_date || today();
   const requestedByOriginItem = new Map();
+
+  // 含税口径：老系统开单时要先选「含税 / 不含税」再填税率，单面显示的就是所填口径。
+  // 这里按同样规则落库：total_amount 永远是不含税（成本/毛利/报表的口径），
+  // 税额单独存 total_tax，含税合计 = 两者相加，前端按 tax_mode 决定哪个当主金额显示。
+  // 退货单强制继承原单口径，否则同一批货会出现「含税退、不含税买」的对不上账。
+  let taxMode = b.tax_mode === 'incl' ? 'incl' : 'excl';
+  let taxRate = Number(b.tax_rate);
+  if (!Number.isFinite(taxRate) || taxRate < 0) taxRate = Number(setting('tax_rate', '13')) || 0;
+  taxRate = Math.min(100, round2(taxRate));
+  if (type === 'PRET' || type === 'SRET') {
+    if (originDoc) {
+      taxMode = originDoc.tax_mode === 'incl' ? 'incl' : 'excl';
+      taxRate = Number(originDoc.tax_rate) || 0;
+    }
+  }
+  const taxFactor = 1 + taxRate / 100;
 
   // 取得用户可读的成本：只有有 cost.view 权限才接受前端传来的成本，否则由系统算
   const itemsPrepared = b.items.map(it => {
@@ -355,8 +373,11 @@ function saveDoc(ctx, docId, type, submit) {
       }
       requestedByOriginItem.set(originItem.id, sameSourceInRequest + qty);
     }
-    const price = Number(originItem ? originItem.price : it.price) || 0;
-    if (price < 0) bad('单价不能为负');
+    // 退货按原单行价格，且按原单的计价格式取（含税单取含税价），避免两种口径混用
+    const entryPrice = Number(originItem
+      ? (taxMode === 'incl' ? (originItem.price_tax || originItem.price) : originItem.price)
+      : it.price) || 0;
+    if (entryPrice < 0) bad('单价不能为负');
     const isPurchasePrice = type === 'IN' || type === 'PRET';
     // 入库若录了拆散数量，整件与散件全部按最小单位单价；只有整件数量时按整单位单价。
     const priceBasis = (type === 'IN' || type === 'PRET') && isPackSplit
@@ -367,9 +388,22 @@ function saveDoc(ctx, docId, type, submit) {
           ? it.price_basis : qtySub > 0 ? 'sub' : 'pack'))
       : '';
     const subUnitPurchasePrice = priceBasis === 'sub';
-    const amount = round2(isPackSplit && isPurchasePrice && !subUnitPurchasePrice
-      ? (qty / perPack) * price
-      : qty * price);
+    // 录入口径下的金额（整箱按整单位计价时，金额 = 箱数 × 箱价）
+    const amountEntered = round2(isPackSplit && isPurchasePrice && !subUnitPurchasePrice
+      ? (qty / perPack) * entryPrice
+      : qty * entryPrice);
+    // 落库统一拆成「不含税单价 / 不含税金额 / 税额」三件，前端要哪个口径都能还原
+    let price, amount, amountTax;
+    if (taxMode === 'incl') {
+      price = round4(entryPrice / taxFactor);
+      amount = round2(amountEntered / taxFactor);
+      amountTax = round2(amountEntered - amount);   // 含税金额 - 不含税金额，保证两者相加不差分
+    } else {
+      price = round4(entryPrice);
+      amount = amountEntered;
+      amountTax = round2(amount * taxRate / 100);
+    }
+    const priceTax = taxMode === 'incl' ? round4(entryPrice) : round4(price * taxFactor);
     let costPrice = Number(mat.cost) || 0;
     let costAmount = round2(costPrice * qty);
     let cutWidth = null, cutQty = null;
@@ -408,6 +442,7 @@ function saveDoc(ctx, docId, type, submit) {
     }
     return {
       material_id: mat.id, qty, price, amount,
+      tax_rate: taxRate, price_tax: priceTax, amount_tax: amountTax,
       qty_whole: qtyWhole, qty_sub: qtySub, price_basis: priceBasis,
       origin_item_id: originItem?.id || null,
       cost_price: costPrice, cost_amount: costAmount,
@@ -421,7 +456,8 @@ function saveDoc(ctx, docId, type, submit) {
   // 否则被拒绝的单据会留在「待审核」里继续占用库存。
   db.exec('BEGIN');
   try {
-    const id = writeDocAndCheck(ctx, docId, type, submit, b, meta, docDate, status, itemsPrepared);
+    const id = writeDocAndCheck(ctx, docId, type, submit, b, meta, docDate, status, itemsPrepared,
+      { mode: taxMode, rate: taxRate });
     db.exec('COMMIT');
     return { id };
   } catch (e) {
@@ -430,17 +466,20 @@ function saveDoc(ctx, docId, type, submit) {
   }
 }
 
-function writeDocAndCheck(ctx, docId, type, submit, b, meta, docDate, status, itemsPrepared) {
+function writeDocAndCheck(ctx, docId, type, submit, b, meta, docDate, status, itemsPrepared, tax) {
+  const taxMode = tax?.mode || 'excl';
+  const taxRate = Number(tax?.rate) || 0;
   let id = docId;
 
   if (!id) {
     const sn = makeSn(type, b.salesperson_id || ctx.user.userId, docDate);
     const r = db.prepare(`INSERT INTO docs(type,sn,doc_date,partner_id,warehouse_id,contract_sn,salesperson_id,status,
-        total_amount,total_cost,invoice_status,carrier,receiver,receiver_phone,receiver_addr,remark,source_doc_id,
+        total_amount,total_cost,total_tax,tax_mode,tax_rate,invoice_status,carrier,receiver,receiver_phone,receiver_addr,remark,source_doc_id,
         origin_doc_id,source,created_by,created_at,submitted_at)
-        VALUES (?,?,?,?,?,?,?,?,0,0,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        VALUES (?,?,?,?,?,?,?,?,0,0,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(type, sn, docDate, b.partner_id, b.warehouse_id, b.contract_sn || '',
         b.salesperson_id || ctx.user.userId, status,
+        taxMode, taxRate,
         Number(b.invoice_status) || 0, b.carrier || '', b.receiver || '',
         b.receiver_phone || '', b.receiver_addr || '', b.remark || '',
         b.source_doc_id || null, b.origin_doc_id || null, b.source || '',
@@ -448,20 +487,23 @@ function writeDocAndCheck(ctx, docId, type, submit, b, meta, docDate, status, it
     id = Number(r.lastInsertRowid);
   } else {
     db.prepare(`UPDATE docs SET doc_date=?,partner_id=?,warehouse_id=?,contract_sn=?,salesperson_id=?,status=?,
+                tax_mode=?,tax_rate=?,
                 invoice_status=?,carrier=?,receiver=?,receiver_phone=?,receiver_addr=?,remark=?,source_doc_id=?,
                 origin_doc_id=?,source=?,submitted_at=?,audit_reason=NULL WHERE id=?`)
       .run(docDate, b.partner_id, b.warehouse_id, b.contract_sn || '', b.salesperson_id || ctx.user.userId,
-        status, Number(b.invoice_status) || 0, b.carrier || '', b.receiver || '',
+        status, taxMode, taxRate,
+        Number(b.invoice_status) || 0, b.carrier || '', b.receiver || '',
         b.receiver_phone || '', b.receiver_addr || '', b.remark || '',
         b.source_doc_id || null, b.origin_doc_id || null, b.source || '', submit ? now() : null, id);
     db.prepare('DELETE FROM doc_items WHERE doc_id=?').run(id);
   }
 
-  const insItem = db.prepare(`INSERT INTO doc_items(doc_id,material_id,qty,price,amount,cost_price,cost_amount,cut_width,cut_qty,batch_no,remark,qty_whole,qty_sub,price_basis,origin_item_id)
-                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const insItem = db.prepare(`INSERT INTO doc_items(doc_id,material_id,qty,price,amount,cost_price,cost_amount,cut_width,cut_qty,batch_no,remark,qty_whole,qty_sub,price_basis,origin_item_id,tax_rate,price_tax,amount_tax)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   for (const it of itemsPrepared) {
     insItem.run(id, it.material_id, it.qty, it.price, it.amount, it.cost_price, it.cost_amount,
-      it.cut_width, it.cut_qty, it.batch_no, it.remark, it.qty_whole, it.qty_sub, it.price_basis, it.origin_item_id);
+      it.cut_width, it.cut_qty, it.batch_no, it.remark, it.qty_whole, it.qty_sub, it.price_basis, it.origin_item_id,
+      it.tax_rate, it.price_tax, it.amount_tax);
   }
   calcDoc(id);
 
@@ -1248,6 +1290,10 @@ route('GET', '/api/docs/lookup/:sn', async (ctx) => {
       partner_id: doc.partner_id, partner_name: partner?.name || '',
       warehouse_id: doc.warehouse_id, warehouse_name: warehouse?.name || '',
       contract_sn: doc.contract_sn, total_amount: doc.total_amount,
+      // 含税口径：tax_mode='incl' 表示单面主金额按含税显示，
+      // total_tax 是税额，含税合计 = total_amount + total_tax
+      tax_mode: doc.tax_mode || 'excl', tax_rate: Number(doc.tax_rate) || 0,
+      total_tax: Number(doc.total_tax) || 0,
       salesperson_id: doc.salesperson_id,
       // 1 = 老系统迁来的历史档案：前端据此隐藏编辑/审核按钮
       legacy: Number(doc.legacy) || 0
@@ -1275,6 +1321,8 @@ route('GET', '/api/docs/lookup/:sn', async (ctx) => {
         material_code: it.material_code, material_model: it.material_model, material_model_edited: it.material_model_edited, material_spec: it.material_spec,
         unit: it.unit, material_type: it.material_type, sub_unit: it.sub_unit, base_width: it.base_width,
         qty, qty_whole: parts.whole, qty_sub: parts.loose, price: it.price, amount: it.amount,
+        tax_rate: Number(it.tax_rate) || 0, price_tax: Number(it.price_tax) || 0,
+        amount_tax: Number(it.amount_tax) || 0,
         price_basis: it.price_basis || (doc.type === 'IN' && isPackSplit ? 'pack' : ''),
         cut_width: it.cut_width, batch_no: it.batch_no,
         returned_qty: already,
@@ -1348,7 +1396,10 @@ route('GET', '/api/docs/:id', async (ctx) => {
     salesperson_name: userName(doc.salesperson_id),
     salesperson_phone: userPhone(doc.salesperson_id),
     creator_name: userName(doc.created_by),
-    amount_words: amountInWords(doc.total_amount || 0),
+    // 单面大写金额跟显示口径一致：含税单写含税合计，不含税单写不含税合计
+    amount_words: amountInWords(doc.tax_mode === 'incl'
+      ? (Number(doc.total_amount) || 0) + (Number(doc.total_tax) || 0)
+      : (doc.total_amount || 0)),
     company: {
       name: setting('company_name', '河南万楼商贸有限公司'),
       address: setting('company_address', ''),

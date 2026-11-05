@@ -602,6 +602,21 @@ function migrate() {
   // （老系统没有记录收款，硬算出来会得到「全部未收」的假数字）
   ensureColumn('docs', 'legacy', 'INTEGER NOT NULL DEFAULT 0');
 
+  /* ---------- 含税 / 不含税 ---------- */
+  // 老系统开单时要选「含税」还是「不含税」，再填税率，单子上显示的就是所填口径的金额。
+  // 这里把口径落到单据上：
+  //   tax_mode = 'incl' 单据单价/金额按含税录入，'excl' 按不含税录入
+  //   total_amount 始终存**不含税**（成本、毛利、报表都按这个口径，不能混）
+  //   total_tax 存税额，含税合计 = total_amount + total_tax
+  ensureColumn('docs', 'tax_mode', "TEXT DEFAULT 'excl'");
+  ensureColumn('docs', 'tax_rate', 'REAL DEFAULT 0');
+  ensureColumn('docs', 'total_tax', 'REAL DEFAULT 0');
+  // 行级：price 仍是不含税单价（历史报表口径），price_tax 存含税单价，
+  // amount_tax 存该行税额，含税金额 = amount + amount_tax。
+  ensureColumn('doc_items', 'tax_rate', 'REAL DEFAULT 0');
+  ensureColumn('doc_items', 'price_tax', 'REAL DEFAULT 0');
+  ensureColumn('doc_items', 'amount_tax', 'REAL DEFAULT 0');
+
   // 新权限补进角色权限表：老库不会重新 seed，缺行等于没有权限，
   // 这里只补「还不存在的行」，已经手工调整过的权限不会被覆盖。
   ensureRolePermissions();
