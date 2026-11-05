@@ -308,9 +308,11 @@ for (const r of stage.materials.rows) {
   usedCodes.add(code);
 
   const s = stockByCode.get(t(r.cells[1])) || {};
+  // model_edited=1：老系统的「型号」是人工维护的真实型号，新系统只有在 model_edited=1 时
+  // 才把 model 当型号显示（=0 时显示 spec，规格列为空就会整列空白）
   const info = insMaterial.run(
     code, name, brand, '', unit, 'normal', '', null, 10, 0, null,
-    s.minStock || 0, s.cost || 0, 0, status, ts, '', model, 0, s.salePrice || 0
+    s.minStock || 0, s.cost || 0, 0, status, ts, '', model, model ? 1 : 0, s.salePrice || 0
   );
   matIdByCode.set(t(r.cells[1]), Number(info.lastInsertRowid));
   matIdByOldId.set(String(r.id), Number(info.lastInsertRowid));

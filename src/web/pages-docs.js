@@ -354,10 +354,9 @@ function renderDocForm(key) {
     const m = Draft.materials.find(x => x.id === Number(it.material_id));
     return m && m.type === 'master' && m.sub_unit === 'mm';
   });
-  // 明细表列数：物料、数量、单价、金额、删除 5 列打底，分切宽度 1 列、成本 2 列按需加。
-  // 空状态行和「添加物料」行的 colspan 必须跟着变——写死 8 会在只要 7 列的出库单上
-  // 多出一列没有表头的空列，把每列都挤窄。
-  const colCount = 5 + (showCutCol ? 1 : 0) + (showCost ? 2 : 0);
+  // 明细表列数：编号、品牌、物料、规格型号、数量、单价、金额、删除 8 列打底，
+  // 分切宽度 1 列、成本 2 列按需加。空状态行和「添加物料」行的 colspan 必须跟着变。
+  const colCount = 8 + (showCutCol ? 1 : 0) + (showCost ? 2 : 0);
 
   const itemRows = d.items.map((it, i) => {
     const m = Draft.materials.find(x => x.id === Number(it.material_id)) || {};
@@ -387,35 +386,38 @@ function renderDocForm(key) {
     const pTitle = pHint ? `${priceLabel}；提示：${pHint}，请手动填写` : priceLabel;
     const priceSuffix = isPackSplit ? priceLabel.split('/').slice(1).join('/') || m.unit : '';
     return `<tr data-row="${i}">
-      <td style="width:250px">
+      <td class="code-cell" style="width:96px">${m.id ? `<span class="clip mono" style="max-width:86px" title="${esc(m.code)}">${esc(m.code)}</span>` : '<span class="hint">—</span>'}</td>
+      <td class="brand-cell" style="width:76px">${m.id && m.brand ? `<span class="clip" style="max-width:66px" title="${esc(m.brand)}">${esc(m.brand)}</span>` : '<span class="hint">—</span>'}</td>
+      <td style="min-width:170px">
         <button class="pick-cell" onclick="pickMaterial(${i},'${key}')">
-          ${m.id ? `<span class="cell-pick"><b title="${esc(m.name)}">${esc(m.name)}</b><small>${esc(m.code)}${modelAndSpec ? ' · ' + esc(modelAndSpec) : ''} · ${esc(m.unit || '')}</small>${measureHint ? `<small class="hint">${esc(measureHint)}</small>` : ''}</span>` : '<span class="hint">点击选择物料</span>'}
+          ${m.id ? `<span class="cell-pick"><b title="${esc(m.name)}">${esc(m.name)}</b>${measureHint ? `<small class="hint">${esc(measureHint)}</small>` : ''}</span>` : '<span class="hint">点击选择物料</span>'}
         </button>
         ${m.id && isOut ? `<div class="hint" style="margin-top:3px">本仓现存 ${esc(avail)}</div>` : ''}
         ${m.id && key === 'in' && can('price.view') ? `<button class="btn sm" style="margin-top:3px" onclick="openMaterialCompare(${m.id})">比价</button>` : ''}
       </td>
+      <td class="spec-cell" style="width:150px">${m.id && modelAndSpec ? `<span class="clip" style="max-width:136px" title="${esc(modelAndSpec)}">${esc(modelAndSpec)}</span>` : '<span class="hint">—</span>'}</td>
       ${showCutCol ? (needCut
-        ? `<td style="width:112px"><div style="display:flex;align-items:center;gap:5px"><input class="num" type="number" min="0" step="1" placeholder="宽度" value="${it.cut_width || ''}" style="min-width:56px"
+        ? `<td style="width:104px"><div style="display:flex;align-items:center;gap:5px"><input class="num" type="number" min="0" step="1" placeholder="宽度" value="${it.cut_width || ''}" style="min-width:56px"
             oninput="onlyPositive(this,0);setItem(${i},'cut_width',this.value,'${key}')" onblur="normalizeNum(this)" title="分切宽度，留空或 0 表示整${esc(m.unit || '卷')}出库"><span class="hint">mm</span></div></td>`
-        : '<td style="width:100px" class="hint">—</td>') : ''}
+        : '<td style="width:104px" class="hint">—</td>') : ''}
       ${isPackSplit ? `<td style="min-width:210px"><div class="qty-split">
         <label class="qty-split-item" title="整${esc(m.unit)}数，按${esc(m.unit)}计"><input class="num" type="number" min="0" step="${wholeQtyStep}" value="${it.qty_whole ?? ''}" placeholder="整数量"
           oninput="onlyPositive(this,${wholeQtyDecimals});setItem(${i},'qty_whole',this.value,'${key}')" onblur="normalizeNum(this)"><span>${esc(m.unit)}</span></label>
         <label class="qty-split-item" title="拆零数量，按${esc(m.sub_unit)}计"><input class="num" type="number" min="0" step="${smallStep}" value="${it.qty_sub ?? ''}" placeholder="拆零数量"
           oninput="onlyPositive(this,${smallDecimals});setItem(${i},'qty_sub',this.value,'${key}')" onblur="normalizeNum(this)"><span>${esc(m.sub_unit)}</span></label>
         </div><div class="hint cell-qty-total">合计 ${qty(itemQuantity(it, m))} ${esc(m.sub_unit)}</div></td>`
-        : `<td style="width:106px"><div class="qty-split"><input class="num" type="number" min="0" step="${qtyStep}" value="${it.qty || ''}"
-          oninput="onlyPositive(this,${qtyDec});setItem(${i},'qty',this.value,'${key}')" onblur="normalizeNum(this)"><span>${esc(m.unit || '')}</span></div></td>`}
-      <td style="width:168px"><div class="cell-price-row">
+        : `<td style="width:96px"><div class="qty-box"><input class="num" type="number" min="0" step="${qtyStep}" value="${it.qty || ''}"
+          oninput="onlyPositive(this,${qtyDec});setItem(${i},'qty',this.value,'${key}')" onblur="normalizeNum(this)"><span class="qty-unit">${esc(m.unit || '')}</span></div></td>`}
+      <td style="width:140px"><div class="cell-price-row">
         <input class="num ${it._priceWarn ? 'warn' : ''}${key === 'in' && can('price.view') ? ' cell-best' : ''}" type="number" min="0" step="0.01"
           value="${it.price ?? ''}" data-mid="${key === 'in' ? (m.id || '') : ''}"
           placeholder="${esc(pHint)}" title="${esc(pTitle)}"
           oninput="onlyPositive(this,2);setItem(${i},'price',this.value,'${key}')" onblur="normalizeNum(this)">
         ${priceSuffix ? `<span class="hint cell-price-unit">元/${esc(priceSuffix)}</span>` : ''}
       </div></td>
-      <td class="r num cell-amount" style="width:110px">${money(amount)}</td>
-      ${showCost ? `<td class="r num cell-cost-price" style="width:104px;color:var(--muted)">${formatCostWithUnit(costPrice, m)}</td>
-      <td class="r num cell-cost-amount" style="width:104px;color:var(--muted)">${formatCost(costAmount)}</td>` : ''}
+      <td class="r num cell-amount" style="width:100px">${money(amount)}</td>
+      ${showCost ? `<td class="r num cell-cost-price" style="width:96px;color:var(--muted)">${formatCostWithUnit(costPrice, m)}</td>
+      <td class="r num cell-cost-amount" style="width:96px;color:var(--muted)">${formatCost(costAmount)}</td>` : ''}
       <td style="width:40px"><button class="btn sm danger" onclick="removeItem(${i},'${key}')">×</button></td>
     </tr>`;
   }).join('');
@@ -470,9 +472,12 @@ function renderDocForm(key) {
     <div class="sec">明细</div>
     <table class="items">
       <thead><tr>
+        <th style="width:96px">编号</th>
+        <th style="width:76px">品牌</th>
         <th>物料</th>
+        <th style="width:150px">规格型号</th>
         ${showCutCol ? '<th class="r">分切宽度</th>' : ''}
-        <th class="r">数量（单位显示在数量后）</th>
+        <th class="r qty-th">数量</th>
         <th class="r">单价</th>
         <th class="r">金额</th>
         ${showCost ? '<th class="r">成本单价</th><th class="r">成本金额</th>' : ''}
@@ -1124,9 +1129,10 @@ async function openDocDetail(key, id) {
     // 否则整进整出的行会少一格，后面所有列都往左错位
     const hasCutCol = key === 'out' && d.items.some(it => it.material_type === 'master');
     const items = d.items.map(it => `<tr>
+      <td class="mono">${esc(it.material_code || '')}</td>
+      <td>${esc(it.material_brand || '—')}</td>
       <td>${esc(it.material_name)}</td>
-      <td class="mono">${esc(it.material_code)}</td>
-      <td>${materialModelSpec(it)}</td>
+      <td>${materialModelSpec(it) || '<span class="hint">—</span>'}</td>
       ${hasCutCol ? `<td class="num">${it.material_type !== 'master' ? '<span class="hint">—</span>'
         : it.cut_width ? it.cut_width + 'mm' : `整${esc(it.unit || '卷')}`}</td>` : ''}
       <td class="num">${formatItemQuantity(it, key)}</td>
@@ -1198,7 +1204,7 @@ async function openDocDetail(key, id) {
 
         <div class="sec">明细</div>
         <table class="items">
-          <thead><tr><th>物料</th><th>编号</th><th>型号 / 规格</th>
+          <thead><tr><th style="width:96px">编号</th><th style="width:80px">品牌</th><th>物料</th><th style="width:150px">规格型号</th>
             ${hasCutCol ? '<th>分切</th>' : ''}
             <th class="r">数量</th><th class="r">单价</th><th class="r">金额</th>
             ${showCost ? '<th class="r">成本单价</th><th class="r">成本金额</th>' : ''}
@@ -1253,7 +1259,7 @@ async function openAudit(key, id, sn) {
     const hasCutCol = key === 'out' || key === 'sret';
     const rows = (doc.items || []).map((it, i) => `<tr>
       <td class="num" style="color:var(--faint)">${i + 1}</td>
-      <td><b>${esc(it.material_name || '')}</b><br><small class="hint">${esc(it.material_code || '')}${materialModelSpec(it) ? ' · ' + materialModelSpec(it) : ''}</small>${materialMeasureHint(it) ? `<br><small class="hint">${esc(materialMeasureHint(it))}</small>` : ''}</td>
+      <td><b>${esc(it.material_name || '')}</b><br><small class="hint">${esc(it.material_code || '')}${it.material_brand ? ' · ' + esc(it.material_brand) : ''}${materialModelSpec(it) ? ' · ' + materialModelSpec(it) : ''}</small>${materialMeasureHint(it) ? `<br><small class="hint">${esc(materialMeasureHint(it))}</small>` : ''}</td>
       <td class="r num">${formatItemQuantity(it, key)}</td>
       ${hasCutCol ? (it.cut_width ? `<td class="r num">${qty(it.cut_width)}mm</td>` : '<td class="hint">—</td>') : ''}
       <td class="r num">${money(it.price)}</td>

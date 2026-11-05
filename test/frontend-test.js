@@ -394,9 +394,15 @@ console.log('\n--- 开单弹窗交互 ---\n');
   has(/class="pick-cell"/.test(docs) && /\.items \.pick-cell\{[\s\S]{0,200}height:auto/.test(css),
     '物料选择按钮高度随内容走，文字不会顶出边框',
     '物料按钮用了固定高度的 .btn，两行文字会压出边框');
-  has(/const colCount = 5 \+ \(showCutCol/.test(docs) && /colspan="\$\{colCount\}"/.test(docs),
+  has(/const colCount = \d+ \+ \(showCutCol/.test(docs) && /colspan="\$\{colCount\}"/.test(docs),
     '明细表 colspan 按实际列数算，不会多出一列没有表头的空列',
     'colspan 写死 8，入库单只有 5 列时会多出一列，把每列都挤窄');
+  has(/<th style="width:96px">编号<\/th>\s*<th style="width:76px">品牌<\/th>\s*<th>物料<\/th>\s*<th style="width:150px">规格型号<\/th>/.test(docs),
+    '开单明细列顺序是 编号 / 品牌 / 物料 / 规格型号',
+    '明细表少了品牌列，或者编号没排在第一列');
+  has(/\.qty-box>\.qty-unit\{flex:0 0 22px/.test(css) && /\.items th\.qty-th\{padding-right:33px\}/.test(css),
+    '数量列表头给单位留了同样的宽度，数字和表头右端对齐',
+    '数量列的数字被单位标签顶偏，和表头对不上');
   has(/closeQuotePicker/.test(quote) && /refreshDialogBody\('#modal-root \.dialog\.quote-form'/.test(quote),
     '报价单同样：选择器叠层打开、关闭撤空行、就地刷新',
     '报价单还在整层重建弹窗，同样会闪两下并残留空行');

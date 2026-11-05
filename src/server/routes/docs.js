@@ -1080,7 +1080,7 @@ function detailRoute(type) {
     }
     const partnerTable = meta.partner === 'customer' ? 'customers' : 'suppliers';
     const partner = db.prepare(`SELECT * FROM ${partnerTable} WHERE id=?`).get(doc.partner_id);
-    const items = db.prepare('SELECT i.*, m.name AS material_name, m.code AS material_code, m.model AS material_model, m.model_edited AS material_model_edited, m.spec AS material_spec, m.unit, m.type AS material_type, m.sub_unit, m.base_width FROM doc_items i LEFT JOIN materials m ON m.id=i.material_id WHERE i.doc_id=?').all(id);
+    const items = db.prepare('SELECT i.*, m.name AS material_name, m.code AS material_code, m.brand AS material_brand, m.model AS material_model, m.model_edited AS material_model_edited, m.spec AS material_spec, m.unit, m.type AS material_type, m.sub_unit, m.base_width FROM doc_items i LEFT JOIN materials m ON m.id=i.material_id WHERE i.doc_id=?').all(id);
     const creator = db.prepare('SELECT name FROM users WHERE id=?').get(doc.created_by);
     const auditor = doc.audited_by ? db.prepare('SELECT name FROM users WHERE id=?').get(doc.audited_by) : null;
     const warehouse = db.prepare('SELECT name FROM warehouses WHERE id=?').get(doc.warehouse_id);
@@ -1223,6 +1223,7 @@ route('GET', '/api/docs/lookup/:sn', async (ctx) => {
   const partner = db.prepare(`SELECT id,name FROM ${partnerTable} WHERE id=?`).get(doc.partner_id);
   const warehouse = db.prepare('SELECT name FROM warehouses WHERE id=?').get(doc.warehouse_id);
   const items = db.prepare(`SELECT i.*, m.name AS material_name, m.code AS material_code,
+                                   m.brand AS material_brand,
                                    m.model AS material_model, m.model_edited AS material_model_edited,
                                    m.spec AS material_spec, m.unit, m.type AS material_type, m.sub_unit, m.base_width
                             FROM doc_items i LEFT JOIN materials m ON m.id=i.material_id
@@ -1326,6 +1327,7 @@ route('GET', '/api/docs/:id', async (ctx) => {
   if (!canAccessDoc(ctx, doc, { allowSalesperson: true })) forbidden('只能查看自己的单据');
   // 明细字段与 /api/docs/{类型}/:id 保持一致，打印模板两边都能直接用
   const items = db.prepare(`SELECT di.*, m.name AS material_name, m.code AS material_code,
+      m.brand AS material_brand,
       m.model AS material_model, m.model_edited AS material_model_edited, m.spec AS material_spec,
       m.unit, m.type AS material_type, m.sub_unit, m.base_width
     FROM doc_items di LEFT JOIN materials m ON m.id=di.material_id WHERE di.doc_id=?`).all(id);
