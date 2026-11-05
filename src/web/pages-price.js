@@ -24,6 +24,7 @@ page('prices', () => {
       </tr>`).join('');
       return `<div class="card pad" style="margin-bottom:12px">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+          ${it.brand ? `<span class="tag">${esc(it.brand)}</span>` : ''}
           <b>${esc(it.name)}</b>
           <span class="hint mono">${esc(it.code)}</span>
           <span class="hint">${esc([it.model, it.spec].filter(Boolean).join(' · '))}</span>
@@ -51,8 +52,9 @@ page('prices', () => {
   }
 
   const rows = (PriceState.list || []).map(p => `<tr>
+    <td>${esc(p.brand || '')}</td>
     <td>${esc(p.material_name || '')}<br><small class="hint mono">${esc(p.material_code || '')}</small></td>
-    <td>${esc([p.model_edited ? p.material_model : p.material_spec, p.model_edited ? p.material_spec : ''].filter(Boolean).join(' · '))}</td>
+    <td>${materialModelSpec(p)}</td>
     <td>${esc(p.supplier_name || '')}</td>
     <td class="r num"><b>${money(p.price)}</b>${p.isLowest ? ' <span class="tag ok">最低</span>' : ''}</td>
     <td class="r num">${p.min_qty || 1} ${esc(p.unit || '')}</td>
@@ -90,7 +92,7 @@ page('prices', () => {
       <button class="btn primary" onclick="editPrice()">＋ 新增价格</button>` : ''}
     </div>
     ${tableWrap([
-      { label: '物料' }, { label: '型号 / 规格' }, { label: '供应商' }, { label: '单价', r: 1 },
+      { label: '品牌' }, { label: '物料' }, { label: '型号规格' }, { label: '供应商' }, { label: '单价', r: 1 },
       { label: '起订量', r: 1 }, { label: '交期' }, { label: '生效日期' }, { label: '更新时间' }, { label: '操作' }
     ], rows, '还没有维护价格，点右上角新增')}
     ${pagerBar('prices', PriceState.page, 'loadPrices', '条')}`;

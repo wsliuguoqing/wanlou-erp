@@ -17,7 +17,10 @@ const {
 const CONTRACT_STATUS = { draft: '草稿', pending_sign: '待签章', signed: '已签章', void: '已作废' };
 
 function contractItems(id) {
-  return db.prepare('SELECT * FROM contract_items WHERE contract_id=? ORDER BY id').all(id);
+  // 行上有品牌快照，老数据为空时回查物料档案
+  return db.prepare(`SELECT ci.*, COALESCE(NULLIF(ci.brand,''), m.brand, '') AS brand
+                     FROM contract_items ci LEFT JOIN materials m ON m.id=ci.material_id
+                     WHERE ci.contract_id=? ORDER BY ci.id`).all(id);
 }
 
 function canSee(ctx, c) {

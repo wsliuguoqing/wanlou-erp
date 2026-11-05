@@ -142,7 +142,7 @@ function renderQuoteForm() {
     <td style="width:290px">
       <button class="pick-cell" onclick="pickQuoteMaterial(${i})">
         ${it.material_id
-          ? `<span class="cell-pick"><b title="${esc(it.name)}">${esc(it.name)}</b><small>${esc([it.model, it.spec].filter(Boolean).join(' · '))} · ${esc(it.unit || '')}</small></span>`
+          ? `<span class="cell-pick"><b title="${esc(it.name)}">${esc(it.name)}</b><small>${esc(it.brand || '')}${it.brand ? ' · ' : ''}${esc([it.model, it.spec].filter(Boolean).join(' · '))} · ${esc(it.unit || '')}</small></span>`
           : '<span class="hint">点击搜索物料</span>'}
       </button>
     </td>
@@ -272,7 +272,7 @@ function pickQuoteMaterial(index) {
     body: `<input class="inp" id="pq-kw" placeholder="输入名称、编号、型号、品牌，或扫条码" style="margin-bottom:10px"
         oninput="filterQuoteMaterials(${index})">
       <div class="tw" style="max-height:52vh">
-        <table><thead><tr><th>编号</th><th>名称</th><th>型号 / 规格</th><th>品牌</th><th>单位</th><th class="r">默认售价</th><th></th></tr></thead>
+        <table><thead><tr><th>编号</th><th>品牌</th><th>名称</th><th>型号规格</th><th>单位</th><th class="r">默认售价</th><th></th></tr></thead>
         <tbody id="pq-body">${quoteMaterialRows(QuoteState.materials, '', index)}</tbody></table>
       </div>`,
     footer: `<button class="btn" onclick="closeQuotePicker()">返回报价单</button>`,
@@ -302,9 +302,9 @@ function quoteMaterialRows(list, kw, index) {
   if (!filtered.length) return '<tr><td colspan="7" class="empty">没有匹配的物料</td></tr>';
   return filtered.map(m => `<tr onclick="applyQuoteMaterial(${index},${m.id})" style="cursor:pointer">
     <td class="mono">${esc(m.code)}</td>
-    <td>${esc(m.name)}</td>
-    <td>${esc([m.model_edited ? m.model : m.spec, m.model_edited ? m.spec : ''].filter(Boolean).join(' · '))}</td>
     <td>${esc(m.brand || '')}</td>
+    <td>${esc(m.name)}</td>
+    <td>${materialModelSpec(m)}</td>
     <td>${esc(m.unit || '')}</td>
     <td class="r num">${Number(m.sale_price) > 0 ? money(m.sale_price) : '<span class="hint">未维护</span>'}</td>
     <td><button class="btn sm primary">选择</button></td>
@@ -326,6 +326,7 @@ async function applyQuoteMaterial(index, materialId) {
     const d = await api('/quotes/price-hint?material_id=' + materialId);
     it.material_id = m.id;
     it.name = m.name;
+    it.brand = m.brand || '';
     it.model = m.model_edited ? (m.model || '') : (m.spec || '');
     it.spec = m.model_edited ? (m.spec || '') : '';
     it.unit = m.unit;
@@ -382,7 +383,7 @@ async function openQuoteDetail(id) {
     const q = await api('/quotes/' + id);
     const rows = q.items.map((it, i) => `<tr>
       <td class="num" style="color:var(--faint)">${i + 1}</td>
-      <td><b>${esc(it.name)}</b>${it.remark ? `<br><small class="hint">${esc(it.remark)}</small>` : ''}</td>
+      <td><b>${esc(it.name)}</b>${it.brand ? `<br><small class="hint">${esc(it.brand)}</small>` : ''}${it.remark ? `<br><small class="hint">${esc(it.remark)}</small>` : ''}</td>
       <td>${esc([it.model, it.spec].filter(Boolean).join(' · '))}</td>
       <td class="r num">${qty(it.qty)}</td>
       <td>${esc(it.unit || '')}</td>
@@ -454,7 +455,7 @@ function quoteA4(q) {
 
   const items = q.items.map((it, i) => `<tr>
     <td class="c">${i + 1}</td>
-    <td>${esc(it.name)}</td>
+    <td>${esc(it.name)}${it.brand ? `<br><small class="hint">${esc(it.brand)}</small>` : ''}</td>
     <td>${esc([it.model, it.spec].filter(Boolean).join(' · '))}</td>
     <td class="c">${esc(it.unit || '')}</td>
     <td class="r">${qty(it.qty)}</td>

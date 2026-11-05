@@ -260,8 +260,9 @@ page('summary', () => {
   const d = RepState.summary || { list: [], period: {} };
   const rows = d.list.map(r => `<tr>
     <td class="mono">${esc(r.code)}</td>
+    <td>${esc(r.brand || '')}</td>
     <td>${esc(r.name)}</td>
-    <td>${esc(r.spec || '')}</td>
+    <td>${materialModelSpec(r)}</td>
     <td>${esc(r.unit)}</td>
     <td class="r num">${qty(r.opening)}</td>
     <td class="r num" style="color:var(--brand)">${qty(r.in_qty)}</td>
@@ -283,7 +284,7 @@ page('summary', () => {
     </div>
     <div id="summary-table">
     ${tableWrap([
-      { label: '编号' }, { label: '名称' }, { label: '规格' }, { label: '单位' },
+      { label: '编号' }, { label: '品牌' }, { label: '名称' }, { label: '型号规格' }, { label: '单位' },
       { label: '期初', r: 1 }, { label: '入库', r: 1 }, { label: '出库', r: 1 }, { label: '期末', r: 1 },
       { label: '期初金额', r: 1 }, { label: '期末金额', r: 1 }
     ], rows, '所选期间没有库存变动')}

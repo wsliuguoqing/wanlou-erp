@@ -736,6 +736,7 @@ page('inventory', () => {
     const rollBtn = (r.type === 'master' && r.sub_unit === 'mm') ? `<button class="btn sm" onclick="openRolls(${r.material_id},'${esc(r.name)}')">母卷明细</button>` : '';
     return `<tr>
     <td class="mono">${esc(r.code)}</td>
+    <td>${esc(r.brand || '')}</td>
     <td>${esc(r.name)}</td>
     <td>${esc(r.model_edited ? r.model || '' : r.spec || '')}${r.model_edited && r.spec ? `<small class="hint" style="display:block">${esc(r.spec)}</small>` : ''}</td>
     ${can('material.create') ? `<td>${esc(r.uploader_name || '—')}</td>` : ''}
@@ -777,7 +778,7 @@ page('inventory', () => {
       <label class="hint"><input type="checkbox" id="inv-low" ${filterState('inventory').low ? 'checked' : ''} onchange="loadInventory(true)"> 只看低库存</label>
     </div>
     ${tableWrap([
-      { label: '编号' }, { label: '名称' }, { label: '规格' }, ...(can('material.create') ? [{ label: '上传员工' }] : []), { label: '单位' }, { label: '类型' },
+      { label: '编号' }, { label: '品牌' }, { label: '名称' }, { label: '型号规格' }, ...(can('material.create') ? [{ label: '上传员工' }] : []), { label: '单位' }, { label: '类型' },
       { label: '库存', r: 1 }, { label: '换算 / 余宽' },
       { label: '操作' }
     ], rows, '暂无库存数据')}
@@ -841,15 +842,22 @@ async function loadRolls(reset) {
 }
 
 /* ==================== 库存流水 ==================== */
+/** 流水时间拆两行显示：日期一行、时分秒一行，给品牌和型号规格腾出宽度 */
+function logDate(s) { return String(s || '').slice(0, 10); }
+function logTime(s) { return String(s || '').slice(11, 19); }
+
 page('logs', () => {
   const d = BaseState.logs || { list: [] };
   const f = filterState('logs');
   const showCost = can('cost.view');
   const rows = d.list.map(l => `<tr>
-    <td class="num">${esc(l.created_at)}</td>
-    <td>${esc(l.material_name || '')}</td>
+    <td class="num">${esc(logDate(l.created_at))}<br><small class="hint">${esc(logTime(l.created_at))}</small></td>
+    <td class="mono">${esc(l.material_code || '')}</td>
+    <td>${esc(l.material_brand || '')}</td>
+    <td title="${esc(l.material_name || '')}">${esc(l.material_name || '')}</td>
+    <td title="${materialModelSpec(l)}">${materialModelSpec(l)}</td>
     <td><span class="tag info">${esc(l.doc_type || '')}</span></td>
-    <td class="mono">${esc(l.doc_sn || '')}</td>
+    <td class="mono" title="${esc(l.doc_sn || '')}">${esc(l.doc_sn || '')}</td>
     <td class="r num">${l.qty_change > 0 ? '+' + qty(l.qty_change) : qty(l.qty_change)}${l.material_type === 'master' && l.sub_unit && l.sub_unit !== 'mm' ? ' ' + esc(l.sub_unit) : ''}</td>
     <td class="r num">${qty(l.qty_before)}${l.material_type === 'master' && l.sub_unit && l.sub_unit !== 'mm' ? ' ' + esc(l.sub_unit) : ''}</td>
     <td class="r num">${qty(l.qty_after)}${l.material_type === 'master' && l.sub_unit && l.sub_unit !== 'mm' ? ' ' + esc(l.sub_unit) : ''}</td>
@@ -862,7 +870,7 @@ page('logs', () => {
     <div class="bar">
       <select class="inp" style="width:220px" id="log-mat">
         <option value="">全部物料</option>
-        ${(BaseState.materialOptions || []).map(m => `<option value="${m.id}" ${String(f.mid) === String(m.id) ? 'selected' : ''}>${esc(m.name)} ${esc(m.spec || '')}</option>`).join('')}
+        ${(BaseState.materialOptions || []).map(m => `<option value="${m.id}" ${String(f.mid) === String(m.id) ? 'selected' : ''}>${esc(m.name)}${m.brand ? ' · ' + esc(m.brand) : ''}${materialModelSpec(m) ? ' · ' + materialModelSpec(m) : ''}</option>`).join('')}
       </select>
       <input class="inp" type="date" style="width:150px" id="log-from" value="${esc(f.from || monthStart())}">
       <span class="hint">至</span>
@@ -870,7 +878,7 @@ page('logs', () => {
       <button class="btn" onclick="loadLogs(true)">查询</button>
     </div>
     ${tableWrap([
-      { label: '时间' }, { label: '物料' }, { label: '类型' }, { label: '单据号' },
+      { label: '时间' }, { label: '编号' }, { label: '品牌' }, { label: '物料' }, { label: '型号规格' }, { label: '类型' }, { label: '单据号' },
       { label: '变动', r: 1 }, { label: '变动前', r: 1 }, { label: '变动后', r: 1 },
       ...(showCost ? [{ label: '金额', r: 1 }] : []), { label: '备注' }
     ], rows, '所选条件下没有流水')}
@@ -912,6 +920,17 @@ async function loadInventoryLog(reset) {
     const pg = filterState('invLog').page || 1;
     const sz = filterState('invLog').size || 50;
     const d = await api(`/inventory/logs?material_id=${id}&page=${pg}&size=${sz}`);
+    // 弹窗头部带上产品三要素：编号 / 品牌 / 型号规格。没有流水时退回库存列表里的那一行
+    const row = d.list[0] || {};
+    const back = (BaseState.inv?.list || []).find(x => x.material_id === id) || {};
+    const code = row.material_code || back.code || '';
+    const brand = row.material_brand || back.brand || '';
+    const modelSpec = materialModelSpec(row) || materialModelSpec(back);
+    const meta = [
+      code ? `编号 ${esc(code)}` : '',
+      brand ? `品牌 ${esc(brand)}` : '',
+      modelSpec ? `型号规格 ${modelSpec}` : ''
+    ].filter(Boolean).join(' · ');
     const showCost = can('cost.view');
     const rows = d.list.map(l => `<tr>
       <td class="num">${esc(l.created_at)}</td>
@@ -924,7 +943,8 @@ async function loadInventoryLog(reset) {
     </tr>`);
     openDialog({
       title: `${name} 库存流水`, size: 'lg',
-      body: tableWrap([{ label: '时间' }, { label: '类型' }, { label: '单据号' }, { label: '变动', r: 1 },
+      body: (meta ? `<div class="hint" style="margin-bottom:10px">${meta}</div>` : '')
+        + tableWrap([{ label: '时间' }, { label: '类型' }, { label: '单据号' }, { label: '变动', r: 1 },
         { label: '结存', r: 1 }, ...(showCost ? [{ label: '金额', r: 1 }] : []), { label: '备注' }], rows, '没有流水')
         + pagerBar('invLog', d.page, 'loadInventoryLog', '条'),
       footer: `<button class="btn" onclick="closeDialog()">关闭</button>`
@@ -999,9 +1019,10 @@ async function openCheck(id) {
     const c = await api('/checks/' + id);
     const editable = ['draft', 'pending'].includes(c.status) && can('check.create');
     const rows = c.items.map((it, i) => `<tr>
+      <td>${esc(it.material_brand || '')}</td>
       <td>${esc(it.material_name)}</td>
       <td class="mono">${esc(it.material_code)}</td>
-      <td>${esc(it.spec || '')}</td>
+      <td>${materialModelSpec(it)}</td>
       <td class="r num">${checkQtyText(it, it.book_qty)}</td>
       <td class="r num" style="width:110px">${editable
         ? `<input class="inp num" style="text-align:right;padding:4px 6px" type="number" step="${it.material_type === 'master' && it.sub_unit && it.sub_unit !== 'mm' ? (it.sub_unit === '米' ? '0.1' : '1') : '0.001'}" value="${it.real_qty ?? ''}"
@@ -1015,7 +1036,7 @@ async function openCheck(id) {
     openDialog({
       title: `盘点单 ${c.sn}`, size: 'lg',
       body: `<div class="hint" style="margin-bottom:12px">仓库 ${esc(c.warehouse_name)} · 日期 ${esc(c.check_date)} · ${statusTag(c.status)}</div>
-        ${tableWrap([{ label: '物料' }, { label: '编号' }, { label: '规格' }, { label: '账面（整 + 零）', r: 1 }, { label: '实盘（零单位）', r: 1 }, { label: '差异', r: 1 }], rows, '没有盘点明细')}`,
+        ${tableWrap([{ label: '品牌' }, { label: '物料' }, { label: '编号' }, { label: '型号规格' }, { label: '账面（整 + 零）', r: 1 }, { label: '实盘（零单位）', r: 1 }, { label: '差异', r: 1 }], rows, '没有盘点明细')}`,
       footer: `${btn}<button class="btn" onclick="closeDialog()">关闭</button>`
     });
     window._checkCache = c;

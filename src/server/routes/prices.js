@@ -354,11 +354,12 @@ route('GET', '/api/supplier-prices/export', async (ctx) => {
   const sheet = [
     [{ v: '供应商物料价格表', s: S.title }],
     [],
-    ['供应商', '物料编号', '物料名称', '型号 / 规格', '单位', '单价', '起订量', '交期(天)', '生效日期', '备注', '更新时间']
+    ['供应商', '物料编号', '品牌', '物料名称', '型号 / 规格', '单位', '单价', '起订量', '交期(天)', '生效日期', '备注', '更新时间']
       .map(h => ({ v: h, s: S.head }))
   ];
   rows.forEach(r => sheet.push([
-    { v: r.supplier_name, s: S.text }, { v: r.code, s: S.text }, { v: r.material_name, s: S.text },
+    { v: r.supplier_name, s: S.text }, { v: r.code, s: S.text }, { v: r.brand || '', s: S.text },
+    { v: r.material_name, s: S.text },
     { v: [r.model, r.spec].filter(Boolean).join(' · '), s: S.text }, { v: r.unit || '', s: S.text },
     { v: Number(r.price) || 0, s: S.num }, { v: Number(r.min_qty) || 1, s: S.int },
     { v: Number(r.lead_days) || 0, s: S.int }, { v: r.effective_date || '', s: S.text },

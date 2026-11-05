@@ -18,7 +18,10 @@ const {
 const QUOTE_STATUS = { draft: '草稿', sent: '已发出', accepted: '已成交', void: '已作废' };
 
 function quoteItems(quoteId) {
-  return db.prepare('SELECT * FROM quote_items WHERE quote_id=? ORDER BY id').all(quoteId);
+  // 行上存了品牌快照；老数据快照为空时回查物料档案，保证明细里品牌不丢
+  return db.prepare(`SELECT qi.*, COALESCE(NULLIF(qi.brand,''), m.brand, '') AS brand
+                     FROM quote_items qi LEFT JOIN materials m ON m.id=qi.material_id
+                     WHERE qi.quote_id=? ORDER BY qi.id`).all(quoteId);
 }
 
 function canSee(ctx, q) {

@@ -88,7 +88,9 @@ route('GET', '/api/checks/:id', async (ctx) => {
   ctx.need('check.view');
   const c = db.prepare('SELECT * FROM stock_checks WHERE id=?').get(Number(ctx.params.id));
   if (!c) notFound('盘点单不存在');
-  const items = db.prepare(`SELECT i.*, m.name AS material_name, m.code AS material_code, m.spec, m.unit, m.type AS material_type, m.sub_unit, m.base_width
+  const items = db.prepare(`SELECT i.*, m.name AS material_name, m.code AS material_code, m.brand AS material_brand,
+                                   m.model AS material_model, m.model_edited, m.spec, m.unit, m.type AS material_type,
+                                   m.sub_unit, m.base_width
                             FROM stock_check_items i LEFT JOIN materials m ON m.id=i.material_id
                             WHERE i.check_id=? ORDER BY i.id`).all(c.id);
   const w = db.prepare('SELECT name FROM warehouses WHERE id=?').get(c.warehouse_id);

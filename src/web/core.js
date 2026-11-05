@@ -973,13 +973,15 @@ function tableWrap(headers, rows, emptyText = '暂无数据') {
    打印预览按 A4 纸宽排版，不参与收窄。 */
 const FIT_SKIP = '.a4-preview,.a4,.no-fit';   // A4 打印预览、导出模板不压
 const FIT_RIGID = /日期|时间|金额|数量|单价|成本|毛利|余额|合计|税率|折扣|状态/;   // 0 档：截了就没法用
-const FIT_MID = /结算|操作|备注|来源|单位|仓库|方式|类型/;                     // 1 档：宁可窄一点
-const FIT_ID = /单号|编号|编码/;      // 单号类：认单据全靠它，得留够宽度
+const FIT_MID = /结算|操作|备注|来源|单位|仓库|方式|类型|品牌/;                     // 1 档：宁可窄一点
+const FIT_ID = /单据号|单号|编号|编码/;      // 单号类：认单据全靠它，得留够宽度
 const FIT_NAME = /名称$|品名$|^(客户|供应商|物料|商品|产品)$/;   // 主体名称：认人认货全靠它
+const FIT_SPEC = /型号|规格/;        // 型号规格：认货的第二把钥匙，不能压成一串省略号
 const FIT_MIN = 58;      // 普通列最窄像素
 const FIT_MIN_MID = 76;  // 中等列最窄
 const FIT_MIN_ID = 112;  // 单号列最窄，窄了就成了 CKADMIN-I，认不出是哪张单
 const FIT_MIN_NAME = 92; // 名称列最窄，至少要看出是哪家客户、哪个物料
+const FIT_MIN_SPEC = 118; // 型号规格最窄，DTLQ-95 / 150# 这类型号要能一眼看完
 const FIT_MIN_ACT = 92;  // 操作列塞了两个按钮时的最窄宽度
 const FIT_TIER0_COMPACT = 84;   // 退让一档时，日期/金额这类列允许压到这里
 const FIT_HARD = 50;     // 最后兜底：所有列都退到这一步，宁可截断也不要横向滚动
@@ -989,7 +991,7 @@ function fitTier(th) {
   if (th.classList.contains('r')) return 0;          // 右对齐的都是数字
   const t = (th.textContent || '').trim();
   if (FIT_RIGID.test(t)) return 0;
-  if (FIT_ID.test(t) || FIT_NAME.test(t) || FIT_MID.test(t)) return 1;
+  if (FIT_ID.test(t) || FIT_NAME.test(t) || FIT_MID.test(t) || FIT_SPEC.test(t)) return 1;
   return 2;
 }
 
@@ -998,6 +1000,7 @@ function fitBase(th, tier, nat) {
   const t = (th.textContent || '').trim();
   if (tier === 0) return nat;
   if (FIT_ID.test(t)) return FIT_MIN_ID;
+  if (FIT_SPEC.test(t)) return FIT_MIN_SPEC;
   if (FIT_NAME.test(t)) return FIT_MIN_NAME;
   return tier === 1 ? FIT_MIN_MID : FIT_MIN;
 }

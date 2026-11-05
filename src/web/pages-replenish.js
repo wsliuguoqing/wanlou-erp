@@ -7,8 +7,9 @@ page('replenish', () => {
   const f = filterState('replenish');
   const d = ReplenishState.data || { list: [], stats: {}, page: null };
   const rows = (d.list || []).map(r => `<tr>
-    <td><b>${esc(r.name)}</b><br><small class="hint mono">${esc(r.code)}</small></td>
-    <td>${esc([r.model, r.spec].filter(Boolean).join(' · '))}${r.brand ? `<br><small class="hint">${esc(r.brand)}</small>` : ''}</td>
+    <td>${esc(r.brand || '')}</td>
+    <td title="${esc(r.name)}"><b>${esc(r.name)}</b><br><small class="hint mono">${esc(r.code)}</small></td>
+    <td title="${esc([r.model, r.spec].filter(Boolean).join(' · '))}">${esc([r.model, r.spec].filter(Boolean).join(' · '))}</td>
     <td class="r num">${esc(r.stock_text)}</td>
     <td class="r num">${esc(r.sold_text)}<br><small class="hint">${r.doc_count} 单</small></td>
     <td class="r num">${r.daily_qty} ${esc(r.sale_unit)}/天</td>
@@ -18,8 +19,8 @@ page('replenish', () => {
       ? `${esc(r.best_supplier)}<br><small class="hint">${money(r.best_price)} / ${esc(r.unit)} · 交期 ${r.lead_days} 天</small>`
       : '<span class="tag mute">未维护价格</span>'}</td>
     <td class="r num">${r.turnover_days === null ? '—' : r.turnover_days + ' 天'}</td>
-    <td class="num hint">${esc(r.last_sale_date || '')}</td>
-    <td>
+    <td class="num hint" title="${esc(r.last_sale_date || '')}">${esc(r.last_sale_date || '')}</td>
+    <td class="acts" style="white-space:normal">
       <button class="btn sm" onclick="openMaterialCompare(${r.material_id})">比价</button>
       ${can('inbound.create') ? `<button class="btn sm" onclick="go('in')">去进货</button>` : ''}
     </td>
@@ -61,7 +62,7 @@ page('replenish', () => {
       <button class="btn" onclick="downloadApi('/replenish/export?days=${f.days || 30}&keyword=' + encodeURIComponent(filterState('replenish').keyword || ''),'补货计划.xlsx')">导出 Excel</button>
     </div>
     ${tableWrap([
-      { label: '物料' }, { label: '型号 / 规格' }, { label: '当前库存', r: 1 }, { label: '近 N 天销量', r: 1 },
+      { label: '品牌' }, { label: '物料' }, { label: '型号规格' }, { label: '当前库存', r: 1 }, { label: '近 N 天销量', r: 1 },
       { label: '日均销量', r: 1 }, { label: '安全库存', r: 1 }, { label: '建议补货', r: 1 },
       { label: '建议供应商' }, { label: '周转天数', r: 1 }, { label: '最近出库' }, { label: '操作' }
     ], rows, '所选期间没有动销物料')}

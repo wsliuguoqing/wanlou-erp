@@ -102,24 +102,24 @@ route('GET', '/api/inventory', async (ctx) => {
 route('GET', '/api/inventory/logs', async (ctx) => {
   ctx.need('inventory.log');
   const { material_id = '', from = '', to = '', warehouse_id = '' } = ctx.query;
-  let sql = `SELECT l.*, m.name AS material_name, m.code AS material_code, m.unit,
-                    m.type AS material_type, m.sub_unit
-             FROM inventory_logs l LEFT JOIN materials m ON m.id=l.material_id WHERE 1=1`;
+  // 条件单独攒：列表与计数共用同一套，避免两处写岔
+  let where = ' WHERE 1=1';
   const args = [];
-  if (material_id) { sql += ' AND l.material_id=?'; args.push(Number(material_id)); }
-  if (warehouse_id) { sql += ' AND l.warehouse_id=?'; args.push(Number(warehouse_id)); }
-  if (from) { sql += ' AND l.created_at >= ?'; args.push(from + ' 00:00:00'); }
-  if (to) { sql += ' AND l.created_at <= ?'; args.push(to + ' 23:59:59'); }
+  if (material_id) { where += ' AND l.material_id=?'; args.push(Number(material_id)); }
+  if (warehouse_id) { where += ' AND l.warehouse_id=?'; args.push(Number(warehouse_id)); }
+  if (from) { where += ' AND l.created_at >= ?'; args.push(from + ' 00:00:00'); }
+  if (to) { where += ' AND l.created_at <= ?'; args.push(to + ' 23:59:59'); }
 
   // 分页
   const pg = pageParams(ctx.query);
-  const cntSql = sql.replace(
-    /SELECT l\.\*, m\.name AS material_name, m\.code AS material_code, m\.unit,\s*m\.type AS material_type, m\.sub_unit/,
-    'SELECT COUNT(*) AS n');
-  const total = db.prepare(cntSql).get(...args).n;
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM inventory_logs l${where}`).get(...args).n;
 
-  sql += ' ORDER BY l.id DESC LIMIT ? OFFSET ?';
-  const rows = db.prepare(sql).all(...args, pg.size, pg.offset);
+  // 品牌 / 名称 / 型号规格 一起带出来，前端流水表要展示产品三要素
+  const rows = db.prepare(`SELECT l.*, m.name AS material_name, m.code AS material_code,
+                                  m.brand AS material_brand, m.model AS material_model, m.model_edited,
+                                  m.spec AS material_spec, m.unit, m.type AS material_type, m.sub_unit
+                           FROM inventory_logs l LEFT JOIN materials m ON m.id=l.material_id
+                           ${where} ORDER BY l.id DESC LIMIT ? OFFSET ?`).all(...args, pg.size, pg.offset);
 
   const showCost = ctx.can('cost.view');
   const list = rows.map(r => {
@@ -260,7 +260,9 @@ route('GET', '/api/reports/summary', async (ctx) => {
       : opening + inQty - outQty;
 
     return {
-      code: m.code, name: m.name, spec: m.spec,
+      code: m.code, name: m.name, brand: m.brand || '',
+      model: Number(m.model_edited) === 1 ? (m.model || '') : (m.spec || ''),
+      spec: Number(m.model_edited) === 1 ? (m.spec || '') : '',
       unit: m.type === 'master' && m.sub_unit && m.sub_unit !== 'mm' ? m.sub_unit : m.unit,
       opening: round3(opening), in_qty: round3(inQty), out_qty: round3(outQty), closing: round3(closing),
       opening_amount: round2(opening * (m.cost || 0)),

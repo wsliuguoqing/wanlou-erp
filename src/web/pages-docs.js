@@ -201,7 +201,7 @@ function renderReturnBody() {
     const done = it.returnable <= 0;
     return `<tr style="${done ? 'opacity:.45' : ''}">
       <td class="num" style="color:var(--faint)">${i + 1}</td>
-      <td><b>${esc(it.material_name)}</b><br><small class="hint">${esc(it.material_code)}${materialModelSpec(it) ? ' · ' + materialModelSpec(it) : ''}</small>${materialMeasureHint(it) ? `<br><small class="hint">${esc(materialMeasureHint(it))}</small>` : ''}</td>
+      <td><b>${esc(it.material_name)}</b><br><small class="hint">${esc(it.material_code)}${it.material_brand ? ' · ' + esc(it.material_brand) : ''}${materialModelSpec(it) ? ' · ' + materialModelSpec(it) : ''}</small>${materialMeasureHint(it) ? `<br><small class="hint">${esc(materialMeasureHint(it))}</small>` : ''}</td>
       <td class="r num">${formatItemQuantity(it, key === 'sret' ? 'out' : 'in')}</td>
       <td class="r num">${it.returned_qty > 0 ? `${qty(it.returned_qty)} ${esc(unit || '')}` : '—'}</td>
       <td class="r num"><b>${qty(it.returnable)} ${esc(unit || '')}</b></td>
@@ -414,7 +414,7 @@ function renderDocForm(key) {
         ${m.id && isOut ? `<div class="hint" style="margin-top:3px">本仓现存 ${esc(avail)}</div>` : ''}
         ${m.id && key === 'in' && can('price.view') ? `<button class="btn sm" style="margin-top:3px" onclick="openMaterialCompare(${m.id})">比价</button>` : ''}
       </td>
-      <td class="spec-cell" style="width:150px">${m.id && modelAndSpec ? `<span class="clip" style="max-width:136px" title="${esc(modelAndSpec)}">${esc(modelAndSpec)}</span>` : '<span class="hint">—</span>'}</td>
+      <td class="spec-cell" style="width:150px">${m.id && modelAndSpec ? `<span class="clip" style="max-width:136px" title="${modelAndSpec}">${modelAndSpec}</span>` : '<span class="hint">—</span>'}</td>
       ${showCutCol ? (needCut
         ? `<td style="width:104px"><div style="display:flex;align-items:center;gap:5px"><input class="num" type="number" min="0" step="1" placeholder="宽度" value="${it.cut_width || ''}" style="min-width:56px"
             oninput="onlyPositive(this,0);setItem(${i},'cut_width',this.value,'${key}')" onblur="normalizeNum(this)" title="分切宽度，留空或 0 表示整${esc(m.unit || '卷')}出库"><span class="hint">mm</span></div></td>`
@@ -879,7 +879,7 @@ function pickMaterial(index, key, forCheck) {
       <input class="inp" id="pk-kw" placeholder="输入名称、编号、规格、品牌或扫描条码" style="margin-bottom:12px"
         oninput="filterMaterialPicker('${key}',${index})">
       <div class="tw" style="max-height:50vh">
-        <table><thead><tr><th>编号</th><th>名称</th><th>规格</th><th>类型</th><th class="r">所选仓库存</th><th class="r">参考价</th><th></th></tr></thead>
+        <table><thead><tr><th>编号</th><th>品牌</th><th>名称</th><th>型号规格</th><th>类型</th><th class="r">所选仓库存</th><th class="r">参考价</th><th></th></tr></thead>
         <tbody id="pk-body">${materialRows(list, '', key, index)}</tbody></table>
       </div>`,
     size: 'lg',
@@ -908,7 +908,7 @@ function closeMaterialPicker(key) {
 function materialRows(list, kw, key, index) {
   const k = kw.toLowerCase();
   const filtered = list.filter(m => !k || [m.name, m.code, m.model, m.spec, m.brand, m.barcode].join(' ').toLowerCase().includes(k));
-  if (!filtered.length) return `<tr><td colspan="7" class="empty">没有匹配的物料</td></tr>`;
+  if (!filtered.length) return `<tr><td colspan="8" class="empty">没有匹配的物料</td></tr>`;
   return filtered.map(m => {
     // 三种口径分开：胶带母卷看卷数/宽度，箱装小卷看箱+散卷，普通物料看数量
     const stock = stockOf(m);
@@ -917,6 +917,7 @@ function materialRows(list, kw, key, index) {
     const refPrice = m.cost ? (Number(m.cost) * 1.3).toFixed(2) : '';
     return `<tr onclick="applyMaterial(${index},${m.id},'${key}')" style="cursor:pointer">
       <td class="mono">${esc(m.code)}</td>
+      <td>${esc(m.brand || '')}</td>
       <td>${esc(m.name)}</td>
       <td>${modelAndSpec}${measureHint ? `<br><small class="hint">${esc(measureHint)}</small>` : ''}</td>
       <td>${esc(m.typeName || '')}</td>
@@ -1122,7 +1123,7 @@ function outDocA4(d) {
     : (Number(it.amount) || 0));
   const rows = d.items.map((it, i) => `<tr>
     <td class="c">${i + 1}</td>
-    <td>${esc(it.material_name)}</td>
+    <td>${esc(it.material_name)}${it.material_brand ? `<br><span style="font-size:8pt;color:#666">${esc(it.material_brand)}</span>` : ''}</td>
     <td class="mono">${esc(it.material_code || '')}</td>
     <td>${materialModelSpec(it)}</td>
     <td class="c">${esc(it.unit || '')}</td>

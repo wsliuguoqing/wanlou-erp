@@ -188,7 +188,7 @@ async function openContractDetail(id) {
     const c = await api('/contracts/' + id);
     const rows = c.items.map((it, i) => `<tr>
       <td class="num" style="color:var(--faint)">${i + 1}</td>
-      <td><b>${esc(it.name)}</b></td>
+      <td><b>${esc(it.name)}</b>${it.brand ? `<br><small class="hint">${esc(it.brand)}</small>` : ''}</td>
       <td>${esc([it.model, it.spec].filter(Boolean).join(' · '))}</td>
       <td class="r num">${qty(it.qty)}</td>
       <td>${esc(it.unit || '')}</td>
@@ -250,7 +250,7 @@ function contractA4(c) {
   const company = c.company || {};
   const items = c.items.map((it, i) => `<tr>
     <td class="c">${i + 1}</td>
-    <td>${esc(it.name)}</td>
+    <td>${esc(it.name)}${it.brand ? `<br><small class="hint">${esc(it.brand)}</small>` : ''}</td>
     <td>${esc([it.model, it.spec].filter(Boolean).join(' · '))}</td>
     <td class="r">${qty(it.qty)}</td>
     <td class="c">${esc(it.unit || '')}</td>
