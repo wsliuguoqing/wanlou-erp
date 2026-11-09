@@ -1509,7 +1509,7 @@ function ssHtml(key, opts = {}) {
   return `<div class="ss" data-key="${key}"${opts.boxStyle ? ` style="${opts.boxStyle}"` : ''}>
     <input class="inp ss-input" type="text" autocomplete="off" spellcheck="false"
       placeholder="${esc(opts.placeholder || '点击选择，或输入关键字搜索')}"
-      value="${esc(hit ? hit.label : '')}"
+      value="${esc(hit ? hit.label : '')}"${hit ? ` title="${esc(hit.label)}"` : ''}
       ${opts.inputStyle ? `style="${opts.inputStyle}"` : ''}
       onfocus="ssOpen(this)" onclick="ssOpen(this)" oninput="ssFilter(this)"
       onkeydown="ssKey(event,this)" onblur="ssBlur(this)">
@@ -1596,7 +1596,11 @@ function ssPick(box, id) {
   const input = box.querySelector('.ss-input');
   const hid = box.querySelector('.ss-value');
   if (hid) hid.value = it ? String(it.id) : '';
-  if (input) input.value = it ? it.label : '';
+  if (input) {
+    input.value = it ? it.label : '';
+    // 输入框放不下整个客户名（列宽 190px），悬停能看全
+    input.title = it ? it.label : '';
+  }
   ssClose(box);
   if (st.onPick) st.onPick(it ? Number(it.id) : '', it || null);
 }
