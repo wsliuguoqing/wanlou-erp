@@ -444,15 +444,21 @@ function renderDocForm(key) {
   const totals = docTotals(key);
   const profit = totals.net - totals.cost;
 
+  // 客户、供应商动辄上千条，原生下拉滚着找太慢：换成可搜索的组合框，
+  // 点开展开全部，打字按名称/联系人/电话筛，选中仍只往 Draft 里写 partner_id。
+  ssRegister('doc-partner', Draft.partners.map(p => ({
+    id: p.id, label: p.name, sub: p.contact || p.phone || ''
+  })), id => { Draft.data.partner_id = id; }, { word: conf.partnerLabel });
+
   const body = `
     <div class="form-grid" style="margin-bottom:18px">
       <div class="field"><label>${conf.title}日期 *</label>
         <input class="inp" type="date" value="${d.doc_date}" onchange="Draft.data.doc_date=this.value"></div>
       <div class="field"><label>${conf.partnerLabel} *</label>
-        <select class="inp" onchange="Draft.data.partner_id=Number(this.value)">
-          <option value="">请选择${conf.partnerLabel}</option>
-          ${Draft.partners.map(p => `<option value="${p.id}" ${Number(d.partner_id) === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
-        </select></div>
+        ${ssHtml('doc-partner', {
+          value: d.partner_id,
+          placeholder: `点击选择，或输入${conf.partnerLabel}名称搜索`
+        })}</div>
       <div class="field"><label>仓库 *</label>
         <select class="inp" onchange="changeDocWarehouse(this.value,'${key}')">
           ${Draft.warehouses.map(w => `<option value="${w.id}" ${Number(d.warehouse_id) === w.id ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}
@@ -977,6 +983,9 @@ function priceHintText(it, key) {
 async function saveDoc(key, submit) {
   const conf = DOC_CONF[key];
   const d = Draft.data;
+  // 手输客户全名后直接点保存：点按钮时输入框才失焦，别让人卡在「请选择客户」上
+  const pBox = document.querySelector(`.ss[data-key="doc-partner"]`);
+  if (pBox) ssResolve(pBox);
   if (!d.partner_id) return toast('请选择' + conf.partnerLabel, 'err');
   if (!d.warehouse_id) return toast('请选择仓库', 'err');
   if (!d.items.length) return toast('至少添加一行明细', 'err');

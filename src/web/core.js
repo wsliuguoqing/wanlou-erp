@@ -1475,3 +1475,216 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     if (window.innerWidth > 900) Nav.closeDrawer();
   });
 }
+
+/* ==================== 可搜索下拉（客户 / 供应商） ==================== */
+/* 客户 1300+、供应商 300+，原生 select 靠滚动找一个名字太费劲。
+   这里换成「输入即过滤 + 点击选择」的组合框：点一下展开全部，打字就筛，
+   上下键 + 回车也能选，选中后把 id 写进隐藏域，业务代码照旧读 id。
+
+   用法（渲染表单前注册一次，再在模板里占位）：
+     ssRegister('doc-partner', [{ id, label, sub }], id => { Draft.data.partner_id = id; });
+     ssHtml('doc-partner', { value: d.partner_id, placeholder: '输入客户名称搜索' })
+
+   选项数据存在 SS_STORE 而不是塞进 DOM 属性：上千条序列化进 HTML 会把页面撑大几倍。 */
+const SS_STORE = {};
+const SS_MAX = 60;   // 面板一次最多渲染 60 条，够翻的了，再多反而卡
+
+function ssRegister(key, items, onPick, opts = {}) {
+  SS_STORE[key] = {
+    items: (items || []).map(x => ({
+      id: x.id,
+      label: String(x.label ?? x.name ?? ''),
+      sub: String(x.sub || '')
+    })).filter(x => x.label),
+    onPick,
+    word: opts.word || '名称'     // 空结果提示里的名词：客户 / 供应商 / 物料
+  };
+}
+
+/** 渲染组合框占位 HTML；value 命中选项时直接显示名称 */
+function ssHtml(key, opts = {}) {
+  const st = SS_STORE[key] || { items: [] };
+  const val = opts.value ?? '';
+  const hit = st.items.find(x => String(x.id) === String(val));
+  return `<div class="ss" data-key="${key}"${opts.boxStyle ? ` style="${opts.boxStyle}"` : ''}>
+    <input class="inp ss-input" type="text" autocomplete="off" spellcheck="false"
+      placeholder="${esc(opts.placeholder || '点击选择，或输入关键字搜索')}"
+      value="${esc(hit ? hit.label : '')}"
+      ${opts.inputStyle ? `style="${opts.inputStyle}"` : ''}
+      onfocus="ssOpen(this)" onclick="ssOpen(this)" oninput="ssFilter(this)"
+      onkeydown="ssKey(event,this)" onblur="ssBlur(this)">
+    <input type="hidden" class="ss-value"${opts.valueId ? ` id="${esc(opts.valueId)}"` : ''} value="${esc(hit ? val : '')}">
+    <div class="ss-panel" hidden></div>
+  </div>`;
+}
+
+function ssBox(el) {
+  return el && el.closest ? el.closest('.ss') : null;
+}
+
+/** 展开面板：已经选好客户时展示全部，正在手输时才按关键字筛 */
+function ssOpen(input) {
+  const box = ssBox(input);
+  if (!box) return;
+  ssCloseAll();
+  const hid = box.querySelector('.ss-value');
+  ssFill(box, hid && hid.value ? '' : input.value);
+  box.classList.add('on');
+  const panel = box.querySelector('.ss-panel');
+  if (panel) panel.hidden = false;
+  ssFit(box, input);
+}
+
+/** 面板高度按「输入框到弹窗可见底部」的剩余空间收缩，
+    否则贴着底部的字段展开会被 .dlg-body 裁掉一半，只能看到三四条 */
+function ssFit(box, input) {
+  const panel = box && box.querySelector('.ss-panel');
+  if (!panel || !input || !input.getBoundingClientRect) return;
+  const scroller = box.closest('.dlg-body') || box.closest('.mask') || null;
+  const ir = input.getBoundingClientRect();
+  const bottom = scroller && scroller.getBoundingClientRect
+    ? scroller.getBoundingClientRect().bottom
+    : window.innerHeight;
+  const space = bottom - ir.bottom - 16;
+  panel.style.maxHeight = Math.max(150, Math.min(264, space)) + 'px';
+}
+
+function ssClose(box) {
+  if (!box) return;
+  box.classList.remove('on');
+  const panel = box.querySelector('.ss-panel');
+  if (panel) panel.hidden = true;
+}
+
+function ssCloseAll() {
+  if (typeof document === 'undefined' || !document.querySelectorAll) return;
+  document.querySelectorAll('.ss.on').forEach(b => ssClose(b));
+}
+
+/** 把过滤后的选项画进面板 */
+function ssFill(box, keyword) {
+  const st = SS_STORE[box.dataset.key] || { items: [] };
+  const panel = box.querySelector('.ss-panel');
+  if (!panel) return;
+  const q = String(keyword || '').trim().toLowerCase();
+  const hit = st.items.filter(it =>
+    !q || it.label.toLowerCase().includes(q) || (it.sub && it.sub.toLowerCase().includes(q)));
+  const cut = hit.slice(0, SS_MAX);
+  const rows = cut.map((it, i) => `<div class="ss-item${i === 0 ? ' on' : ''}" data-id="${esc(it.id)}"
+      onmousedown="ssItemDown(event,this)" onclick="ssItem(this)">
+      <span class="ss-label">${esc(it.label)}</span>${it.sub ? `<span class="ss-sub">${esc(it.sub)}</span>` : ''}
+    </div>`).join('');
+  const more = hit.length > SS_MAX
+    ? `<div class="ss-more">还有 ${hit.length - SS_MAX} 条，继续输入会缩小范围</div>` : '';
+  panel.innerHTML = rows
+    ? rows + more
+    : `<div class="ss-none">没有匹配的${esc(st.word || '项')}，换个关键字试试</div>`;
+}
+
+/* 按下鼠标时别让输入框失焦，否则 blur 先把面板关掉，click 就落空了 */
+function ssItemDown(e) { e.preventDefault(); }
+
+function ssItem(el) {
+  const box = ssBox(el);
+  if (box) ssPick(box, el.dataset.id);
+}
+
+/** 选中某一项：写隐藏值、填显示名、回调业务 */
+function ssPick(box, id) {
+  const st = SS_STORE[box.dataset.key] || { items: [] };
+  const it = st.items.find(x => String(x.id) === String(id));
+  const input = box.querySelector('.ss-input');
+  const hid = box.querySelector('.ss-value');
+  if (hid) hid.value = it ? String(it.id) : '';
+  if (input) input.value = it ? it.label : '';
+  ssClose(box);
+  if (st.onPick) st.onPick(it ? Number(it.id) : '', it || null);
+}
+
+/** 输入即过滤；手输同时把已选 id 清掉，避免「名字改了但还挂在老客户上」 */
+function ssFilter(input) {
+  const box = ssBox(input);
+  if (!box) return;
+  const hid = box.querySelector('.ss-value');
+  const had = hid && hid.value;
+  if (hid) hid.value = '';
+  if (had) {
+    const st = SS_STORE[box.dataset.key];
+    if (st && st.onPick) st.onPick('', null);   // 告诉业务层：现在没选中任何客户
+  }
+  ssFill(box, input.value);
+  box.classList.add('on');
+  const panel = box.querySelector('.ss-panel');
+  if (panel) panel.hidden = false;
+  ssFit(box, input);
+}
+
+function ssKey(e, input) {
+  const box = ssBox(input);
+  if (!box) return;
+  const panel = box.querySelector('.ss-panel');
+  const open = panel && !panel.hidden;
+  if (e.key === 'Escape') { ssClose(box); return; }
+  if (!open) {
+    // 面板收着时按回车：打全了名字就直接认，否则展开让人挑
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!ssResolve(box)) ssOpen(input);
+      return;
+    }
+    if (e.key === 'ArrowDown') { ssOpen(input); e.preventDefault(); }
+    return;
+  }
+  const items = Array.from(panel.querySelectorAll('.ss-item'));
+  if (!items.length) return;
+  let idx = items.findIndex(x => x.classList.contains('on'));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    idx = e.key === 'ArrowDown'
+      ? (idx + 1) % items.length
+      : (idx - 1 + items.length) % items.length;
+    items.forEach((x, i) => x.classList.toggle('on', i === idx));
+    if (items[idx].scrollIntoView) items[idx].scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    (items[idx] || items[0]).click();
+  }
+}
+
+/** 离开输入框：没有明确选中时，尽量按名字兜回一个（手打全名也算选中） */
+function ssBlur(input) {
+  const box = ssBox(input);
+  if (!box) return;
+  setTimeout(() => {
+    if (!box.classList.contains('on')) return;
+    ssClose(box);
+    ssResolve(box);
+  }, 130);
+}
+
+/** 按输入框里的文字兜底认一个：完全同名优先，其次唯一包含；
+    有多个候选就不猜——宁可空着让人重选，也别把单挂错客户 */
+function ssResolve(box) {
+  const st = SS_STORE[box.dataset.key] || { items: [] };
+  const input = box.querySelector('.ss-input');
+  const hid = box.querySelector('.ss-value');
+  const v = (input ? input.value : '').trim();
+  if (!v) { if (hid) hid.value = ''; return false; }
+  if (hid && hid.value) return true;
+  const exact = st.items.filter(x => x.label === v);
+  const cand = exact.length ? exact : st.items.filter(x => x.label.includes(v));
+  if (cand.length !== 1) return false;
+  ssPick(box, cand[0].id);
+  return true;
+}
+
+/* 点空白处收起展开的面板 */
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('click', (e) => {
+    document.querySelectorAll('.ss.on').forEach(box => {
+      if (!box.contains(e.target)) ssClose(box);
+    });
+  });
+}

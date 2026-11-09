@@ -11,6 +11,8 @@ data/*.db-wal
 data/*.bak
 data/*.bak-*
 data/backup/
+# 启动失败前手动做的整库快照（带时间戳的目录），同样属于真实业务数据
+data/backup-*/
 
 # 客户实际在用的名单/单据，属于业务数据，不入库
 data/templates/待导入供应商.xlsx

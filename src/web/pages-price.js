@@ -139,19 +139,26 @@ async function editPrice(id) {
     if (!PriceState.suppliers.length) PriceState.suppliers = (await api('/suppliers?all=1')).list;
     const p = id ? (PriceState.list || []).find(x => x.id === id) : {};
     PriceState.editing = id || null;
+    // 供应商 300+、物料 900+，两个长列表都换成可搜索下拉；名字和编号都能搜到
+    ssRegister('price-supplier', PriceState.suppliers.map(s => ({
+      id: s.id, label: s.name, sub: s.contact || s.phone || ''
+    })), null, { word: '供应商' });
+    ssRegister('price-material', PriceState.materials.map(m => ({
+      id: m.id, label: m.name, sub: m.code || ''
+    })), null, { word: '物料' });
     openDialog({
       title: id ? '修改供应商价格' : '新增供应商价格',
       body: `<div class="form-grid">
         <div class="field"><label>供应商 *</label>
-          <select class="inp" id="sp-supplier">
-            <option value="">请选择供应商</option>
-            ${PriceState.suppliers.map(s => `<option value="${s.id}" ${p.supplier_id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
-          </select></div>
+          ${ssHtml('price-supplier', {
+            value: p.supplier_id, valueId: 'sp-supplier',
+            placeholder: '点击选择，或输入供应商名称搜索'
+          })}</div>
         <div class="field"><label>物料 *</label>
-          <select class="inp" id="sp-material">
-            <option value="">请选择物料</option>
-            ${PriceState.materials.map(m => `<option value="${m.id}" ${p.material_id === m.id ? 'selected' : ''}>${esc(m.name)} ${esc(m.code)}</option>`).join('')}
-          </select></div>
+          ${ssHtml('price-material', {
+            value: p.material_id, valueId: 'sp-material',
+            placeholder: '输入名称或编号搜索'
+          })}</div>
         <div class="field"><label>单价（元）*</label>
           <input class="inp num" id="sp-price" type="number" min="0" step="0.0001" value="${p.price ?? ''}"
             oninput="onlyPositive(this,4)"></div>
@@ -174,6 +181,11 @@ async function editPrice(id) {
 }
 
 async function savePrice(id) {
+  // 手输名称后直接点保存：先按名字兜一次，避免因为没点中选项而白填
+  const sBox = document.querySelector('.ss[data-key="price-supplier"]');
+  const mBox = document.querySelector('.ss[data-key="price-material"]');
+  if (sBox) ssResolve(sBox);
+  if (mBox) ssResolve(mBox);
   const body = {
     supplier_id: Number(document.getElementById('sp-supplier').value) || '',
     material_id: Number(document.getElementById('sp-material').value) || '',

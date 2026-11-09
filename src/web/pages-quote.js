@@ -164,15 +164,24 @@ function renderQuoteForm() {
   const sum = d.items.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.price) || 0), 0);
   const total = sum - (Number(d.discount) || 0);
 
+  // 客户上千条，报价单也换成可搜索下拉；选中后照旧触发 changeQuoteCustomer 带出联系人。
+  // 清空（id 为空）只改数据不重渲染——打字过程中重绘会把输入框刷掉、光标丢失。
+  ssRegister('quote-customer', QuoteState.customers.map(c => ({
+    id: c.id, label: c.name, sub: c.contact || c.phone || ''
+  })), id => {
+    if (id) changeQuoteCustomer(id);
+    else QuoteState.draft.customer_id = '';
+  }, { word: '客户' });
+
   const body = `
     <div class="form-grid" style="margin-bottom:16px">
       <div class="field"><label>报价日期 *</label>
         <input class="inp" type="date" value="${d.quote_date}" onchange="QuoteState.draft.quote_date=this.value"></div>
       <div class="field"><label>客户 *</label>
-        <select class="inp" onchange="changeQuoteCustomer(this.value)">
-          <option value="">请选择客户</option>
-          ${QuoteState.customers.map(c => `<option value="${c.id}" ${Number(d.customer_id) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-        </select></div>
+        ${ssHtml('quote-customer', {
+          value: d.customer_id,
+          placeholder: '点击选择，或输入客户名称搜索'
+        })}</div>
       <div class="field"><label>有效期（天）</label>
         <input class="inp num" type="number" min="1" value="${d.valid_days || 30}"
           oninput="onlyPositive(this,0);QuoteState.draft.valid_days=Number(this.value)||30"></div>
@@ -351,6 +360,9 @@ function quotePriceHint(it, full) {
 /* ---------- 保存 ---------- */
 async function saveQuoteForm(send) {
   const d = QuoteState.draft;
+  // 手输客户全名后直接点保存：先兜一次，别因为没点中选项就被拦
+  const cBox = document.querySelector('.ss[data-key="quote-customer"]');
+  if (cBox) ssResolve(cBox);
   if (!d.customer_id) return toast('请选择客户', 'err');
   const items = d.items.filter(it => it.material_id);
   if (!items.length) return toast('至少添加一行物料', 'err');
@@ -567,21 +579,25 @@ async function quoteToContract(id) {
 }
 
 /* ==================== 模板导入 ==================== */
-function openQuoteImport() {
+async function openQuoteImport() {
   QuoteState.imp = { filename: '', content: '', preview: null };
   if (!QuoteState.customers.length) {
-    api('/customers?all=1').then(d => { QuoteState.customers = d.list; }).catch(() => {});
+    try { QuoteState.customers = (await api('/customers?all=1')).list; } catch (e) { /* 离线时留空，下面会提示 */ }
   }
+  // 隐藏域挂 id="qi-customer"，检查文件时仍按原方式取 id
+  ssRegister('quote-import-customer', QuoteState.customers.map(c => ({
+    id: c.id, label: c.name, sub: c.contact || c.phone || ''
+  })), null, { word: '客户' });
   openDialog({
     title: '用 Excel 模板导入报价明细',
     size: 'lg',
     body: `<p class="hint">先下载模板，把要报的物料填进去（物料编号或名称填一个即可，单价留空自动带出默认售价），再选择文件检查。</p>
       <div class="form-grid" style="margin:12px 0">
         <div class="field"><label>报价客户 *</label>
-          <select class="inp" id="qi-customer">
-            <option value="">请选择客户</option>
-            ${QuoteState.customers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
-          </select></div>
+          ${ssHtml('quote-import-customer', {
+            placeholder: '点击选择，或输入客户名称搜索',
+            valueId: 'qi-customer'
+          })}</div>
         <div class="field"><label>报价日期</label><input class="inp" type="date" id="qi-date" value="${todayStr()}"></div>
         <div class="field"><label>选择文件（.xlsx / .csv）</label>
           <input class="inp" type="file" id="qi-file" accept=".xlsx,.csv" onchange="readQuoteImportFile(this)"></div>
@@ -655,6 +671,9 @@ async function checkQuoteImport() {
 
 async function confirmQuoteImport() {
   const imp = QuoteState.imp;
+  // 手输客户全名后直接点确认：先兜一次再校验
+  const cBox = document.querySelector('.ss[data-key="quote-import-customer"]');
+  if (cBox) ssResolve(cBox);
   const customerId = Number(document.getElementById('qi-customer')?.value || 0);
   if (!customerId) return toast('请先选择报价客户', 'err');
   if (!imp?.preview || imp.preview.errors?.length) return toast('请先检查文件', 'err');
