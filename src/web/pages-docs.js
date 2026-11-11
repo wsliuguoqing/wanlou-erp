@@ -47,6 +47,7 @@ function makeDocListPage(key) {
         <td>
           <button class="btn sm" onclick="openDocDetail('${key}',${r.id})">查看</button>
           ${r.status === 'pending' && conf.permAudit && can(conf.permAudit) && Number(r.legacy) !== 1 ? `<button class="btn sm primary" onclick="openAudit('${key}',${r.id},'${esc(r.sn)}')">审核</button>` : ''}
+          ${r.status === 'pending' && Number(r.legacy) === 1 ? `<span class="tag mute" style="display:block;margin-top:4px" title="老系统迁移的历史单据，只读归档，不参与新系统的审批流程，也不需要审核">无需审核</span>` : ''}
         </td>
       </tr>`;
     });
@@ -1298,6 +1299,7 @@ async function openDocDetail(key, id) {
           ${key !== 'in' && key !== 'pret' ? payTag(d.pay_status) : ''}
           ${key === 'out' && d.invoice_status ? '<span class="tag info">已开票</span>' : key === 'out' ? '<span class="tag mute">未开票</span>' : ''}
         </div>
+        ${legacy && d.status === 'pending' ? '<div class="hint" style="margin:-8px 0 14px">这张单在老系统里处于未审核状态，迁移时按只读历史档案保留，不进入新系统的审批流程，也无需处理。</div>' : ''}
         <div class="form-grid" style="margin-bottom:18px">
           <div><div class="hint">${conf.partnerLabel}</div><div>${esc(d.partner?.name || '—')}</div></div>
           <div><div class="hint">日期</div><div class="num">${esc(d.doc_date)}</div></div>

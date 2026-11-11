@@ -79,7 +79,13 @@ page('dashboard').afterRender = async () => {
     else tasks.push(Promise.resolve([]));
     if (can('inbound.view')) tasks.push(api('/docs/in?status=pending&from=&to=').then(d => d.list).catch(() => []));
     else tasks.push(Promise.resolve([]));
-    const [outPending, inPending] = await Promise.all(tasks);
+    const [outAll, inAll] = await Promise.all(tasks);
+    // 老系统迁来的历史单据是只读档案：状态字段可能还写着「待审核」，但新系统刻意不给审核入口
+    // （审核要写库存流水，历史单据不能动库存）。把它们算进待办，就会变成一条点进去也没有
+    // 审核按钮、永远处理不掉的僵尸任务，所以按 legacy 剔除后再计数。
+    const onlyReal = arr => (arr || []).filter(d => Number(d.legacy) !== 1);
+    const outPending = onlyReal(outAll);
+    const inPending = onlyReal(inAll);
     set('kpi-pending', String(outPending.length + inPending.length));
     renderDashTodo([...outPending.map(d => ({ ...d, _k: 'out', _t: '出库' })),
                     ...inPending.map(d => ({ ...d, _k: 'in', _t: '入库' }))]);

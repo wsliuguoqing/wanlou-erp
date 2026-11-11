@@ -531,11 +531,14 @@ function checkStockEnough(type, warehouseId, items, excludeDocId) {
   if (!['OUT', 'PRET'].includes(type)) return;
 
   // 其他待审核单据已占用的量，防止两张单重复占同一批库存
+  // 历史迁移单据要排除：它们只是归档，不写库存流水、也不会被审核放行，
+  // 算成「占用」会让开单时一直提示被这些单据占着，实际库存却没人减。
   const pendingHold = new Map();
   const holdRows = db.prepare(`
     SELECT di.material_id, d.sn, d.type, di.cut_width, SUM(di.qty) q
     FROM docs d JOIN doc_items di ON di.doc_id = d.id
     WHERE d.status='pending' AND d.warehouse_id=? AND d.type IN ('OUT','PRET')
+      AND COALESCE(d.legacy,0)=0
       ${excludeDocId ? 'AND d.id != ?' : ''}
     GROUP BY di.material_id, d.id, di.cut_width`).all(
     ...(excludeDocId ? [warehouseId, excludeDocId] : [warehouseId]));
