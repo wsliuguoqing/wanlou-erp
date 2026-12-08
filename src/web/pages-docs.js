@@ -15,16 +15,26 @@ const DocState = { listData: {}, filter: {}, sel: {}, selAll: {}, selSig: {} };
 /* 出库单客户来源选项 */
 const DOC_SOURCES = ['淘宝', '拼多多', '京东', '抖音', '转介绍', '手动填写'];
 
+// 默认不限日期，避免单据因日期填错而看不到；需要时再手动筛选
+const DOC_FILTER_DEF = { keyword: '', status: '', from: '', to: '', supplier: '', contract: '', model: '', customer: '', product: '', brand: '', material_keyword: '', salesperson: '', source: '' };
+
+/**
+ * 取当前的筛选条件对象，并把缺失字段补成空串。
+ * 必须每次渲染时现取：清空条件会把这套条件整个换成新对象，
+ * 若在构建页面时就把 f 闭包住，清空后重画出来的还是旧值，筛选框看着像没清。
+ */
+function docFilter(key) {
+  const cur = DocState.filter[key] || (DocState.filter[key] = {});
+  for (const k of Object.keys(DOC_FILTER_DEF)) if (!(k in cur)) cur[k] = '';
+  return cur;
+}
+
 /* ---------------- 列表页 ---------------- */
 function makeDocListPage(key) {
   const conf = DOC_CONF[key];
-  // 默认不限日期，避免单据因日期填错而看不到；需要时再手动筛选
-  const f = DocState.filter[key] = Object.assign(
-    { keyword: '', status: '', from: '', to: '', supplier: '', contract: '', model: '', customer: '', product: '', brand: '', material_keyword: '', salesperson: '', source: '' },
-    DocState.filter[key] || {}
-  );
 
   const p = () => {
+    const f = docFilter(key);
     const d = DocState.listData[key] || { list: [] };
     const showCostCol = can('cost.view') && key !== 'in' && key !== 'pret';
     const showPayCol = key !== 'in' && key !== 'pret';
@@ -124,7 +134,10 @@ function makeDocListPage(key) {
 }
 
 function resetDocFilter(key) {
-  DocState.filter[key] = { keyword: '', status: '', from: '', to: '', supplier: '', contract: '', model: '', customer: '', product: '', brand: '', material_keyword: '', salesperson: '', source: '' };
+  // 原地把每个条件置空，不换新对象：页面里的输入框绑的是 DocState.filter[key] 上的字段，
+  // 换对象会让旧引用（以及正在编辑的输入框）继续指向老条件，看起来像没清掉。
+  const f = docFilter(key);
+  for (const k of Object.keys(f)) f[k] = '';
   pgState('docs-' + key).page = 1;
   loadDocList(key);
 }
@@ -224,7 +237,7 @@ async function runBatchExport(key, mode) {
   const all = !!DocState.selAll[key];
   const ids = all ? [] : [...s];
   // 没勾具体单据＝按当前筛选条件整批导出
-  const filter = ids.length ? null : { ...DocState.filter[key] };
+  const filter = ids.length ? null : { ...docFilter(key) };
 
   const label = mode === 'summary' ? '对账单' : 'ZIP';
   toast(`正在生成${label}，单数多时要等几秒…`, 'ok');
@@ -259,7 +272,7 @@ async function runBatchExport(key, mode) {
 
 async function loadDocList(key) {
   const conf = DOC_CONF[key];
-  const f = DocState.filter[key];
+  const f = docFilter(key);
   // 筛选条件一变，之前勾的单可能已经不在眼前了，一并清掉，免得导出时带出看不见的单
   const sig = JSON.stringify(f);
   if (DocState.selSig[key] !== sig) {
