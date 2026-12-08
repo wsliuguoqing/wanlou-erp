@@ -254,6 +254,11 @@ async function runBatchExport(key, mode) {
       headers: { Authorization: 'Bearer ' + App.token, 'Content-Type': 'application/json' },
       body: JSON.stringify({ key, mode, ids, filter })
     });
+    // 404 基本只有一个原因：改了代码但服务还是旧进程，路由没注册上。
+    // 直接说清楚怎么办，比抛「接口不存在」让人去猜强。
+    if (res.status === 404) {
+      throw new Error('服务端还是旧版本（没有批量下载接口），请关掉服务窗口后重新双击启动脚本，再试一次');
+    }
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
       throw new Error(j.message || '导出失败');
