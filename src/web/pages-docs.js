@@ -205,6 +205,13 @@ function syncDocSelUI(key) {
     head.checked = pageList.length > 0 && onPage === pageList.length;
     head.indeterminate = onPage > 0 && onPage < pageList.length;
   }
+
+  // 每行的勾选框：点表头全选/取消全选只改了数据，行上的框得跟着勾/取消，
+  // 否则右上角写着「已选 50 张」，下面一行都没勾，看着像没生效
+  document.querySelectorAll('#page input[data-doc-id]').forEach(el => {
+    const id = Number(el.getAttribute('data-doc-id'));
+    el.checked = all || s.has(id);
+  });
 }
 
 function openBatchExport(key) {
