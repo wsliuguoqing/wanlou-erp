@@ -1726,7 +1726,7 @@ async function exportDoc(key, id, kind) {
  * 候选取自 /api/suggest，服务端按这个名字在单据里出现的次数排序（常用的靠前）。
  * 面板挂在 body 上做 fixed 定位：筛选栏是 flex-wrap，面板放输入框里面会被裁掉。
  */
-const SUG = { el: null, items: [], idx: -1, timer: 0, seq: 0 };
+const SUG = { el: null, items: [], idx: -1, timer: 0, seq: 0, hold: false };
 
 function sugPanel() {
   let p = document.getElementById('sug-panel');
@@ -1735,8 +1735,13 @@ function sugPanel() {
   p.id = 'sug-panel';
   p.className = 'sug-panel';
   p.hidden = true;
-  // 按下时别让输入框失焦：blur 会先把面板关掉，click 就落空了
-  p.addEventListener('mousedown', (e) => e.preventDefault());
+  // 只有按在候选行上才拦默认行为：拦了输入框才不会失焦，click 才落得下去。
+  // 按在面板右侧滚动条上必须放行，否则拖不动滚动条。
+  p.addEventListener('mousedown', (e) => {
+    if (e.target.closest && e.target.closest('.sug-item')) { e.preventDefault(); return; }
+    // 按在右侧滚动条或空白上（准备拖滚动条）：记一下，失焦时先别收面板
+    SUG.hold = true;
+  });
   p.addEventListener('click', (e) => {
     const it = e.target.closest && e.target.closest('.sug-item');
     if (it) sugPick(Number(it.dataset.i));
@@ -1817,6 +1822,7 @@ function sugShow(el, q) {
 function sugClose() {
   const p = document.getElementById('sug-panel');
   if (p) p.hidden = true;
+  SUG.hold = false;
   if (SUG.el) SUG.el.classList.remove('sug-on');
   SUG.el = null;
 }
@@ -1826,7 +1832,12 @@ function sugHighlight() {
   if (!p) return;
   Array.from(p.querySelectorAll('.sug-item')).forEach((el, i) => {
     el.classList.toggle('on', i === SUG.idx);
-    if (i === SUG.idx && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+    if (i !== SUG.idx) return;
+    // 别用 scrollIntoView：它会把外层页面一起滚，页面一滚面板就被收起了
+    const top = el.offsetTop;
+    const h = el.offsetHeight;
+    if (top < p.scrollTop) p.scrollTop = Math.max(0, top - 4);
+    else if (top + h > p.scrollTop + p.clientHeight) p.scrollTop = top + h - p.clientHeight + 4;
   });
 }
 
@@ -1867,7 +1878,15 @@ function sugKey(e, el) {
 }
 
 function sugBlur(el) {
-  setTimeout(() => { if (SUG.el === el) sugClose(); }, 140);
+  setTimeout(() => {
+    if (SUG.el !== el) return;
+    // 正在面板里拖滚动条 / 点滚动条也会让输入框失焦，这时不能收面板，
+    // 不然一滚候选就消失（原来就是这个毛病）
+    const p = document.getElementById('sug-panel');
+    if (SUG.hold) { SUG.hold = false; return; }   // 只免一次：按住滚动条那一下
+    if (p && !p.hidden && p.matches(':hover')) return;
+    sugClose();
+  }, 140);
 }
 
 /* 点空白处 / 滚动 / 缩放都收起，避免面板飘在别的位置 */
@@ -1879,8 +1898,17 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     if (e.target === SUG.el) return;
     sugClose();
   });
-  window.addEventListener('scroll', () => { if (SUG.el) sugClose(); }, true);
+  // 面板自己的滚动（滚轮翻候选、拖边缘滚动条）不算「页面滚动」，
+  // 原来一刀切地收面板，导致候选一滚就消失
+  window.addEventListener('scroll', (e) => {
+    if (!SUG.el) return;
+    const p = document.getElementById('sug-panel');
+    if (p && e.target && e.target.nodeType && p.contains(e.target)) return;
+    sugClose();
+  }, true);
   window.addEventListener('resize', () => { if (SUG.el) sugClose(); });
+  // 松手就清掉 hold，别让下一次失焦也收不起来
+  document.addEventListener('mouseup', () => { SUG.hold = false; }, true);
 }
 
 /* 注册页面 */

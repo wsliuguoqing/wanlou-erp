@@ -842,7 +842,15 @@ tbody tr:last-child td{border-bottom:none}
 /* ==================== 筛选栏输入提示 ==================== */
 /* 面板挂在 body 上做 fixed 定位，所以这里只管尺寸与观感 */
 .sug-panel{position:fixed;z-index:80;background:#fff;border:1px solid var(--line);
-  border-radius:var(--r-sm);box-shadow:0 14px 34px rgba(15,26,42,.14);padding:4px;overflow:auto}
+  border-radius:var(--r-sm);box-shadow:0 14px 34px rgba(15,26,42,.14);padding:4px;
+  overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:#c3cfdf transparent}
+/* 候选可能有 20 条，得看得出这里能滚：给一条实心的细滚动条，好抓 */
+.sug-panel::-webkit-scrollbar{width:10px}
+.sug-panel::-webkit-scrollbar-track{background:transparent}
+.sug-panel::-webkit-scrollbar-thumb{background:#c3cfdf;border-radius:8px;
+  border:3px solid transparent;background-clip:content-box}
+.sug-panel::-webkit-scrollbar-thumb:hover{background:#9fb0c6;background-clip:content-box}
 .sug-head{padding:6px 10px 3px;color:var(--faint);font-size:12px}
 .sug-item{display:flex;align-items:baseline;gap:10px;padding:7px 10px;border-radius:6px;
   cursor:pointer;font-size:13.5px;line-height:1.5}
