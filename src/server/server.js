@@ -22,6 +22,8 @@ require('./routes/contracts');
 require('./routes/prices');
 require('./routes/replenish');
 require('./routes/print');
+// 筛选栏的输入提示（客户/供应商/物料/品牌/型号，按常用排序）
+require('./routes/suggest');
 // 登录页天气（公开接口，免登录）
 require('./routes/weather');
 // 登录页 AI 话术（公开接口，未配置模型时返回 source=local，前端用自带话术池）

@@ -98,15 +98,36 @@ function makeDocListPage(key) {
         <input class="inp" type="date" style="width:148px" value="${f.to}" title="结束日期，留空表示不限"
           onchange="DocState.filter['${key}'].to=this.value;loadDocList('${key}')">
         ${key === 'in' ? `
-          <input class="inp" style="width:160px" placeholder="供应商名称" value="${esc(f.supplier)}" oninput="DocState.filter.in.supplier=this.value" onkeydown="if(event.key==='Enter')loadDocList('in')">
+          <input class="inp sug" style="width:160px" placeholder="供应商名称" value="${esc(f.supplier)}"
+            data-sug="supplier" data-key="in" data-field="supplier"
+            onfocus="sugOpen(this)" onclick="sugOpen(this)" oninput="sugInput(this)"
+            onkeydown="sugKey(event,this)" onblur="sugBlur(this)">
           <input class="inp" style="width:150px" placeholder="合同编号" value="${esc(f.contract)}" oninput="DocState.filter.in.contract=this.value" onkeydown="if(event.key==='Enter')loadDocList('in')">
-          <input class="inp" style="width:150px" placeholder="物料型号" value="${esc(f.model)}" oninput="DocState.filter.in.model=this.value" onkeydown="if(event.key==='Enter')loadDocList('in')">` : ''}
+          <input class="inp sug" style="width:150px" placeholder="物料型号" value="${esc(f.model)}"
+            data-sug="model" data-key="in" data-field="model"
+            onfocus="sugOpen(this)" onclick="sugOpen(this)" oninput="sugInput(this)"
+            onkeydown="sugKey(event,this)" onblur="sugBlur(this)">` : ''}
         ${key === 'out' ? `
-          <input class="inp" style="width:150px" placeholder="客户名称" value="${esc(f.customer)}" oninput="DocState.filter.out.customer=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">
-          <input class="inp" style="width:140px" placeholder="产品名称" value="${esc(f.product)}" oninput="DocState.filter.out.product=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">
-          <input class="inp" style="width:120px" placeholder="品牌" value="${esc(f.brand)}" oninput="DocState.filter.out.brand=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">
-          <input class="inp" style="width:140px" placeholder="物料关键词" value="${esc(f.material_keyword)}" oninput="DocState.filter.out.material_keyword=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">
-          <input class="inp" style="width:140px" placeholder="销售人员 / 工号" value="${esc(f.salesperson)}" oninput="DocState.filter.out.salesperson=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">
+          <input class="inp sug" style="width:150px" placeholder="客户名称" value="${esc(f.customer)}"
+            data-sug="customer" data-key="out" data-field="customer"
+            onfocus="sugOpen(this)" onclick="sugOpen(this)" oninput="sugInput(this)"
+            onkeydown="sugKey(event,this)" onblur="sugBlur(this)">
+          <input class="inp sug" style="width:140px" placeholder="产品名称" value="${esc(f.product)}"
+            data-sug="product" data-key="out" data-field="product"
+            onfocus="sugOpen(this)" onclick="sugOpen(this)" oninput="sugInput(this)"
+            onkeydown="sugKey(event,this)" onblur="sugBlur(this)">
+          <input class="inp sug" style="width:120px" placeholder="品牌" value="${esc(f.brand)}"
+            data-sug="brand" data-key="out" data-field="brand"
+            onfocus="sugOpen(this)" onclick="sugOpen(this)" oninput="sugInput(this)"
+            onkeydown="sugKey(event,this)" onblur="sugBlur(this)">
+          <input class="inp sug" style="width:140px" placeholder="物料关键词" value="${esc(f.material_keyword)}"
+            data-sug="material" data-key="out" data-field="material_keyword"
+            onfocus="sugOpen(this)" onclick="sugOpen(this)" oninput="sugInput(this)"
+            onkeydown="sugKey(event,this)" onblur="sugBlur(this)">
+          <input class="inp sug" style="width:140px" placeholder="销售人员 / 工号" value="${esc(f.salesperson)}"
+            data-sug="salesperson" data-key="out" data-field="salesperson"
+            onfocus="sugOpen(this)" onclick="sugOpen(this)" oninput="sugInput(this)"
+            onkeydown="sugKey(event,this)" onblur="sugBlur(this)">
           <input class="inp" style="width:150px" placeholder="销售合同编号" value="${esc(f.contract)}" oninput="DocState.filter.out.contract=this.value" onkeydown="if(event.key==='Enter')loadDocList('out')">
           <select class="inp" style="width:130px" onchange="DocState.filter.out.source=this.value;loadDocList('out')">
             <option value="">全部来源</option>
@@ -284,6 +305,7 @@ async function runBatchExport(key, mode) {
 
 async function loadDocList(key) {
   const conf = DOC_CONF[key];
+  sugClose();          // 重画会把输入框换掉，提示面板得先收起，不然会飘在页面上
   const f = docFilter(key);
   // 筛选条件一变，之前勾的单可能已经不在眼前了，一并清掉，免得导出时带出看不见的单
   const sig = JSON.stringify(f);
@@ -1696,6 +1718,169 @@ async function exportDoc(key, id, kind) {
   } catch (e) {
     toast(e.message, 'err');
   }
+}
+
+/* ---------------- 筛选栏输入提示 ----------------
+ * 客户 1300+、物料近千条，靠记全名去手打太费劲：
+ * 点一下输入框就把「常用」铺出来，打字就是按关键字筛，选中即查询。
+ * 候选取自 /api/suggest，服务端按这个名字在单据里出现的次数排序（常用的靠前）。
+ * 面板挂在 body 上做 fixed 定位：筛选栏是 flex-wrap，面板放输入框里面会被裁掉。
+ */
+const SUG = { el: null, items: [], idx: -1, timer: 0, seq: 0 };
+
+function sugPanel() {
+  let p = document.getElementById('sug-panel');
+  if (p) return p;
+  p = document.createElement('div');
+  p.id = 'sug-panel';
+  p.className = 'sug-panel';
+  p.hidden = true;
+  // 按下时别让输入框失焦：blur 会先把面板关掉，click 就落空了
+  p.addEventListener('mousedown', (e) => e.preventDefault());
+  p.addEventListener('click', (e) => {
+    const it = e.target.closest && e.target.closest('.sug-item');
+    if (it) sugPick(Number(it.dataset.i));
+  });
+  document.body.appendChild(p);
+  return p;
+}
+
+/** 输入框里的文字就是筛选值，实时写回 DocState（原来靠行内 oninput 拼的） */
+function sugSetFilter(el) {
+  const k = el.dataset.key;
+  const f = el.dataset.field;
+  if (k && f && DocState.filter[k]) DocState.filter[k][f] = el.value;
+}
+
+function sugOpen(el) {
+  SUG.el = el;
+  // 点开看「常用」，不拿框里已有的字去筛：已经选了某个客户还想换一个时，
+  // 按旧值筛只剩它自己一条，得先清空才能看到别的，太别扭。
+  sugFetch(el, 0, true);
+}
+
+function sugInput(el) {
+  sugSetFilter(el);
+  sugFetch(el, 160);   // 打字别每敲一下就发请求
+}
+
+/** 取候选：延迟合并 + 序号丢弃过期响应，避免慢请求把新结果盖回去
+ *  listAll=true 表示忽略输入框内容，直接按常用排列 */
+function sugFetch(el, delay, listAll) {
+  clearTimeout(SUG.timer);
+  SUG.el = el;
+  const type = el.dataset.sug;
+  if (!type) return;
+  SUG.timer = setTimeout(async () => {
+    const seq = ++SUG.seq;
+    const q = listAll ? '' : el.value.trim();
+    try {
+      const d = await api(`/suggest?type=${encodeURIComponent(type)}&q=${encodeURIComponent(q)}&limit=20`);
+      if (seq !== SUG.seq || SUG.el !== el) return;
+      SUG.items = (d && d.list) || [];
+      SUG.idx = SUG.items.length ? 0 : -1;
+      sugShow(el, q);
+    } catch {
+      // 提示列表拿不到不影响手输后回车查询，静默即可
+    }
+  }, delay || 0);
+}
+
+function sugShow(el, q) {
+  const panel = sugPanel();
+  const rows = SUG.items.map((it, i) => `<div class="sug-item${i === SUG.idx ? ' on' : ''}" data-i="${i}">
+      <span class="sug-label">${esc(it.value)}</span>${it.note ? `<span class="sug-note">${esc(it.note)}</span>` : ''}
+    </div>`).join('');
+  panel.innerHTML = (q ? '' : '<div class="sug-head">常用</div>')
+    + (rows || '<div class="sug-none">没有匹配的候选，直接回车按关键字查询</div>');
+
+  const r = el.getBoundingClientRect();
+  const w = Math.max(r.width, 250);
+  const below = window.innerHeight - r.bottom - 12;
+  const above = r.top - 12;
+  const up = below < 180 && above > below;   // 下面放不开就翻到上面
+  panel.style.width = Math.min(w, window.innerWidth - 24) + 'px';
+  panel.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 12)) + 'px';
+  if (up) {
+    panel.style.top = '';
+    panel.style.bottom = (window.innerHeight - r.top + 4) + 'px';
+    panel.style.maxHeight = Math.min(320, above) + 'px';
+  } else {
+    panel.style.bottom = '';
+    panel.style.top = (r.bottom + 4) + 'px';
+    panel.style.maxHeight = Math.min(320, below) + 'px';
+  }
+  panel.hidden = false;
+  el.classList.add('sug-on');
+}
+
+function sugClose() {
+  const p = document.getElementById('sug-panel');
+  if (p) p.hidden = true;
+  if (SUG.el) SUG.el.classList.remove('sug-on');
+  SUG.el = null;
+}
+
+function sugHighlight() {
+  const p = document.getElementById('sug-panel');
+  if (!p) return;
+  Array.from(p.querySelectorAll('.sug-item')).forEach((el, i) => {
+    el.classList.toggle('on', i === SUG.idx);
+    if (i === SUG.idx && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+/** 选中某项：填值 → 写筛选条件 → 从第一页重新查 */
+function sugPick(i) {
+  const it = SUG.items[i];
+  const el = SUG.el;
+  if (!it || !el) return;
+  el.value = it.value;
+  el.title = it.value;
+  sugSetFilter(el);
+  const key = el.dataset.key;
+  sugClose();
+  pgState('docs-' + key).page = 1;
+  loadDocList(key);
+}
+
+function sugKey(e, el) {
+  const p = document.getElementById('sug-panel');
+  const open = !!(p && !p.hidden && SUG.el === el);
+  if (e.key === 'Escape') { sugClose(); return; }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!open) { sugOpen(el); e.preventDefault(); return; }
+    if (!SUG.items.length) return;
+    e.preventDefault();
+    SUG.idx = e.key === 'ArrowDown'
+      ? (SUG.idx + 1) % SUG.items.length
+      : (SUG.idx - 1 + SUG.items.length) % SUG.items.length;
+    sugHighlight();
+    return;
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    // 面板开着且已有高亮项 → 选它；否则按关键字直接查
+    if (open && SUG.idx >= 0 && SUG.items[SUG.idx]) sugPick(SUG.idx);
+    else { sugClose(); loadDocList(el.dataset.key); }
+  }
+}
+
+function sugBlur(el) {
+  setTimeout(() => { if (SUG.el === el) sugClose(); }, 140);
+}
+
+/* 点空白处 / 滚动 / 缩放都收起，避免面板飘在别的位置 */
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('mousedown', (e) => {
+    if (!SUG.el) return;
+    const p = document.getElementById('sug-panel');
+    if (p && p.contains(e.target)) return;
+    if (e.target === SUG.el) return;
+    sugClose();
+  });
+  window.addEventListener('scroll', () => { if (SUG.el) sugClose(); }, true);
+  window.addEventListener('resize', () => { if (SUG.el) sugClose(); });
 }
 
 /* 注册页面 */
