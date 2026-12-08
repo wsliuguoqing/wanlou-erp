@@ -8,7 +8,9 @@ const DOC_CONF = {
   pret: { type: 'PRET', api: '/docs/pret', title: '采购退货单',  partnerApi: '/suppliers', partnerLabel: '供应商', partnerKey: 'supplier', permNew: 'pret.create',     permEdit: 'pret.create',   permVoid: 'pret.void',     permAudit: 'pret.audit',     needSales: false }
 };
 
-const DocState = { listData: {}, filter: {} };
+// sel：勾选的单据 id；selAll：按当前筛选条件全选（不存 id，交给后端按条件查）
+// selSig：上次渲染时的筛选条件快照，条件一变就清空勾选，避免看不见的旧勾选被一起导出
+const DocState = { listData: {}, filter: {}, sel: {}, selAll: {}, selSig: {} };
 
 /* 出库单客户来源选项 */
 const DOC_SOURCES = ['淘宝', '拼多多', '京东', '抖音', '转介绍', '手动填写'];
@@ -28,12 +30,14 @@ function makeDocListPage(key) {
     const showPayCol = key !== 'in' && key !== 'pret';
     const rows = (d.list || []).map(r => {
       const partner = r.partner_name || '—';
+      const picked = DocState.selAll[key] || (DocState.sel[key] || new Set()).has(r.id);
       // 待审核行加淡黄底，已驳回加淡红底，便于一眼区分
       const rowBg = r.status === 'pending' ? 'background:#fdf8ec'
         : r.status === 'rejected' ? 'background:#fdf0ec'
         : r.status === 'draft' ? 'background:#f7f8f7' : '';
       return `<tr style="${rowBg}">
-        <td title="${esc(r.sn)}"><a onclick="openDocDetail('${key}',${r.id})"><span class="clip" style="max-width:165px">${esc(r.sn)}</span></a></td>
+        <td class="c" style="width:34px"><input type="checkbox" data-doc-id="${r.id}"
+          ${picked ? 'checked' : ''} onchange="toggleDocSel('${key}',${r.id},this.checked)"></td>        <td title="${esc(r.sn)}"><a onclick="openDocDetail('${key}',${r.id})"><span class="clip" style="max-width:165px">${esc(r.sn)}</span></a></td>
         <td class="num">${esc(r.doc_date)}</td>
         <td title="${esc(partner)}"><span class="clip" style="max-width:150px">${esc(partner)}</span></td>
         <td>${esc(key === 'out' ? (r.salesperson_name || r.creator_name || '') : (r.creator_name || ''))}</td>
@@ -51,9 +55,22 @@ function makeDocListPage(key) {
         </td>
       </tr>`;
     });
+    const selCount = (DocState.sel[key] || new Set()).size;
+    const selAll = !!DocState.selAll[key];
+    const total = Number(d.page && d.page.total) || 0;
     return `
-      <h1 class="pg">${conf.title}</h1>
-      <p class="pg-sub">共 ${rows.length} 张，合计金额 <b>${money(d.totalAmount)}</b>${can('cost.view') ? '' : '（成本与利润仅管理员可见）'}</p>
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap">
+        <div>
+          <h1 class="pg">${conf.title}</h1>
+          <p class="pg-sub" style="margin-bottom:0">共 ${total || rows.length} 张，合计金额 <b>${money(d.totalAmount)}</b>${can('cost.view') ? '' : '（成本与利润仅管理员可见）'}</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;padding-top:4px">
+          <span class="hint" id="sel-info-${key}">${selAll ? `已选全部 ${total} 张` : selCount ? `已选 ${selCount} 张` : '未勾选，按筛选条件全部导出'}</span>
+          ${total > 0 && !selAll ? `<a style="cursor:pointer;color:var(--brand);font-size:13px" onclick="selectAllDocs('${key}')" title="按当前筛选条件导出全部单据">选中全部 ${total} 张</a>` : ''}
+          ${selAll ? `<a style="cursor:pointer;color:var(--muted);font-size:13px" onclick="clearDocSel('${key}')">取消全选</a>` : ''}
+          <button class="btn" id="sel-btn-${key}" onclick="openBatchExport('${key}')">批量下载${selCount && !selAll ? `（${selCount}）` : ''}</button>
+        </div>
+      </div>
       <div class="bar" style="flex-wrap:wrap">
         <input class="inp" style="width:180px" placeholder="单号 / 合同号" value="${esc(f.keyword)}"
           oninput="DocState.filter['${key}'].keyword=this.value" onkeydown="if(event.key==='Enter')loadDocList('${key}')">
@@ -91,6 +108,7 @@ function makeDocListPage(key) {
         ${can(conf.permNew) ? `<button class="btn primary" onclick="openDocForm('${key}')">＋ 新建${conf.title}</button>` : ''}
       </div>
       ${tableWrap([
+        { label: `<input type="checkbox" id="sel-all-${key}" title="全选本页" onclick="toggleDocSelAll('${key}',this.checked)">` },
         { label: conf.title + '号' }, { label: '日期' }, { label: conf.partnerLabel }, { label: key === 'out' ? '销售人员' : '制单人' },
         ...(key === 'out' ? [{ label: '客户来源' }] : []),
         { label: '合同号' }, { label: '金额', r: 1 },
@@ -111,9 +129,144 @@ function resetDocFilter(key) {
   loadDocList(key);
 }
 
+/* ---------------- 勾选与批量下载 ----------------
+ * 账期对账要一次处理一批单据，逐张点导出太慢：
+ * 勾选若干张（可跨页）或按筛选条件全选，然后选「每单一份 ZIP」或「汇总成一张对账单」。 */
+function docSelSet(key) {
+  if (!DocState.sel[key]) DocState.sel[key] = new Set();
+  return DocState.sel[key];
+}
+
+function toggleDocSel(key, id, on) {
+  const s = docSelSet(key);
+  if (on) s.add(Number(id)); else s.delete(Number(id));
+  // 全选态下反勾一张就退回普通勾选，否则再导出仍按「全部」走，跟眼前看到的不符
+  if (!on) DocState.selAll[key] = false;
+  syncDocSelUI(key);
+}
+
+function toggleDocSelAll(key, on) {
+  const d = DocState.listData[key] || { list: [] };
+  const s = docSelSet(key);
+  (d.list || []).forEach(r => { if (on) s.add(r.id); else s.delete(r.id); });
+  if (!on) DocState.selAll[key] = false;
+  syncDocSelUI(key);
+}
+
+function selectAllDocs(key) {
+  DocState.selAll[key] = true;
+  docSelSet(key).clear();
+  repaintDocList(key);
+}
+
+function clearDocSel(key) {
+  DocState.selAll[key] = false;
+  docSelSet(key).clear();
+  repaintDocList(key);
+}
+
+/** 数据已经在内存里，直接重画，不再请求接口 */
+function repaintDocList(key) {
+  const el = document.getElementById('page');
+  if (el && typeof PAGES === 'object' && PAGES[key]) el.innerHTML = PAGES[key]();
+  else loadDocList(key);
+}
+
+function syncDocSelUI(key) {
+  const s = docSelSet(key);
+  const all = !!DocState.selAll[key];
+  const data = DocState.listData[key] || {};
+  const pageList = data.list || [];
+  const total = Number((data.page || {}).total) || 0;
+
+  const info = document.getElementById('sel-info-' + key);
+  if (info) info.textContent = all ? `已选全部 ${total} 张` : (s.size ? `已选 ${s.size} 张` : '未勾选，按筛选条件全部导出');
+
+  const btn = document.getElementById('sel-btn-' + key);
+  if (btn) btn.textContent = `批量下载${!all && s.size ? `（${s.size}）` : ''}`;
+
+  // 表头全选框：本页全勾住就勾上，勾了一部分显示半选
+  const head = document.getElementById('sel-all-' + key);
+  if (head) {
+    const onPage = pageList.filter(r => all || s.has(r.id)).length;
+    head.checked = pageList.length > 0 && onPage === pageList.length;
+    head.indeterminate = onPage > 0 && onPage < pageList.length;
+  }
+}
+
+function openBatchExport(key) {
+  const conf = DOC_CONF[key];
+  const s = docSelSet(key);
+  const all = !!DocState.selAll[key];
+  const total = Number(((DocState.listData[key] || {}).page || {}).total) || 0;
+  const scope = all || !s.size ? `当前筛选条件下的全部 ${total} 张` : `已勾选的 ${s.size} 张`;
+
+  openDialog({
+    title: `批量下载${conf.title}`,
+    body: `
+      <p class="hint" style="margin:0 0 14px">将导出 ${scope}，<b>只含已审核</b>的单据；草稿、待审核、已作废的不在里面。</p>
+      <div style="display:grid;gap:10px">
+        <div class="batch-opt" onclick="runBatchExport('${key}','split')">
+          <b>每单一份文件（ZIP 包）</b>
+          <span class="hint">每张单一个 Excel，格式与单独导出完全一致；包内另附「清单.xlsx」便于核对。</span>
+        </div>
+        <div class="batch-opt primary" onclick="runBatchExport('${key}','summary')">
+          <b>汇总成一张对账单</b>
+          <span class="hint">全部明细按日期排序合成一张表，含税与不含税两套金额并列，末尾带合计。</span>
+        </div>
+      </div>`,
+    footer: `<button class="btn" onclick="closeDialog()">取消</button>`
+  });
+}
+
+async function runBatchExport(key, mode) {
+  const s = docSelSet(key);
+  const all = !!DocState.selAll[key];
+  const ids = all ? [] : [...s];
+  // 没勾具体单据＝按当前筛选条件整批导出
+  const filter = ids.length ? null : { ...DocState.filter[key] };
+
+  const label = mode === 'summary' ? '对账单' : 'ZIP';
+  toast(`正在生成${label}，单数多时要等几秒…`, 'ok');
+  try {
+    const res = await fetch('/api/export/docs/batch', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + App.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, mode, ids, filter })
+    });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new Error(j.message || '导出失败');
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    let filename = mode === 'summary' ? '对账单.xlsx' : '单据.zip';
+    const m = disposition.match(/filename\*=UTF-8''([^;]+)/i) || disposition.match(/filename="([^"]+)"/);
+    if (m && m[1]) filename = decodeURIComponent(m[1]);
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename; a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+    closeDialog();
+    toast('已开始下载：' + filename, 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
 async function loadDocList(key) {
   const conf = DOC_CONF[key];
   const f = DocState.filter[key];
+  // 筛选条件一变，之前勾的单可能已经不在眼前了，一并清掉，免得导出时带出看不见的单
+  const sig = JSON.stringify(f);
+  if (DocState.selSig[key] !== sig) {
+    DocState.selSig[key] = sig;
+    DocState.sel[key] = new Set();
+    DocState.selAll[key] = false;
+  }
   const qs = new URLSearchParams({
     ...f,
     page: pgState('docs-' + key).page, size: pgState('docs-' + key).size

@@ -5,8 +5,9 @@
  */
 const { route, bad, notFound, forbidden, logAction } = require('../http-framework');
 const { db, now } = require('../db');
-const { buildXlsx, readTable, S } = require('../xlsx');
+const { buildXlsx, readTable, S, zipStore } = require('../xlsx');
 const { nextCode } = require('./base');
+const { buildDocWhere } = require('./docs');
 const { canAccessDoc } = require('../biz-common');
 
 function setting(key, def = '') {
@@ -16,16 +17,22 @@ function setting(key, def = '') {
 const company = () => setting('company_name', '河南万楼商贸有限公司');
 
 /* ---------------- 下发文件 ---------------- */
-function sendXlsx(ctx, buffer, filename) {
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+function sendFile(ctx, buffer, filename, mime) {
   const encoded = encodeURIComponent(filename);
   ctx.res.writeHead(200, {
-    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'Content-Type': mime,
     'Content-Length': buffer.length,
     'Content-Disposition': `attachment; filename="${encoded}"; filename*=UTF-8''${encoded}`,
     'Cache-Control': 'no-store'
   });
   ctx.res.end(buffer);
   return {};
+}
+
+function sendXlsx(ctx, buffer, filename) {
+  return sendFile(ctx, buffer, filename, XLSX_MIME);
 }
 
 /** 空行占位（用于模板里留白） */
@@ -53,6 +60,21 @@ route('GET', '/api/export/docs/:key/:id', async (ctx) => {
   if (!doc) notFound('单据不存在');
   if (!canAccessDoc(ctx, doc, { allowSalesperson: true })) forbidden('只能导出自己的单据');
 
+  const payload = docExportPayload(doc, conf, ctx);
+  const kind = ctx.query.kind === 'delivery' ? 'delivery' : 'doc';
+  const buf = kind === 'delivery' ? deliverySheet(payload) : docSheet(payload);
+
+  const name = kind === 'delivery'
+    ? `${conf.label.replace('单', '')}送货单_${doc.sn}.xlsx`
+    : `${conf.label}_${doc.sn}.xlsx`;
+  return sendXlsx(ctx, buf, name);
+});
+
+/**
+ * 导出一张单据要用的全部数据。
+ * 单张导出和批量导出共用，保证 ZIP 里的文件和单独导出的完全一样。
+ */
+function docExportPayload(doc, conf, ctx) {
   const partnerTable = conf.partner === 'customer' ? 'customers' : 'suppliers';
   const partner = db.prepare(`SELECT * FROM ${partnerTable} WHERE id=?`).get(doc.partner_id) || {};
   const items = db.prepare(`SELECT i.*, m.name AS material_name, m.brand, m.model AS material_model,
@@ -65,19 +87,8 @@ route('GET', '/api/export/docs/:key/:id', async (ctx) => {
   const warehouse = db.prepare('SELECT name FROM warehouses WHERE id=?').get(doc.warehouse_id)?.name || '';
   const salesperson = doc.salesperson_id
     ? (db.prepare('SELECT name FROM users WHERE id=?').get(doc.salesperson_id)?.name || '') : '';
-
-  const kind = ctx.query.kind === 'delivery' ? 'delivery' : 'doc';
-  const showCost = ctx.can('cost.view');
-
-  const buf = kind === 'delivery'
-    ? deliverySheet({ doc, partner, items, warehouse })
-    : docSheet({ doc, conf, partner, items, warehouse, creator, auditor, salesperson, showCost });
-
-  const name = kind === 'delivery'
-    ? `${conf.label.replace('单', '')}送货单_${doc.sn}.xlsx`
-    : `${conf.label}_${doc.sn}.xlsx`;
-  return sendXlsx(ctx, buf, name);
-});
+  return { doc, conf, partner, items, warehouse, creator, auditor, salesperson, showCost: ctx.can('cost.view') };
+}
 
 /** 出库单 / 入库单 / 退货单 —— 照老模板的栏目排 */
 function docSheet({ doc, conf, partner, items, warehouse, creator, auditor, salesperson, showCost }) {
@@ -234,6 +245,204 @@ function exportRemark(item) {
   if (item.cut_width) details.push(`分切 ${item.cut_width}mm`);
   if (item.remark) details.push(item.remark);
   return details.join('；');
+}
+
+/* ==================== 批量导出（出库单 / 入库单） ==================== */
+/**
+ * 账期对账用：勾一批单据，要么每单一份发给对方，要么合成一张汇总表核金额。
+ * 两种方式共用同一套「取哪些单据」的判断，免得同一个筛选条件选出两批不同的单。
+ */
+// 一次最多 5000 张：够导完现有全部历史单据（约 4000 张）。
+// 单个 xlsx 只有十几 KB，4000 张的 ZIP 在 50MB 量级，内存没问题；
+// 耗时是主要成本，所以生成时每 50 张让出一次事件循环，别把整个服务堵住。
+const BATCH_MAX = 5000;
+
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+route('POST', '/api/export/docs/batch', async (ctx) => {
+  const key = String(ctx.body.key || '');
+  const conf = DOC_EXPORT[key];
+  if (!conf) notFound('不支持的单据类型');
+  if (key !== 'out' && key !== 'in') bad('批量导出目前只支持出库单与入库单');
+  ctx.need(conf.perm);
+
+  const mode = ctx.body.mode === 'summary' ? 'summary' : 'split';
+  const ids = (Array.isArray(ctx.body.ids) ? ctx.body.ids : []).map(Number).filter(n => n > 0);
+  const filter = ctx.body.filter || {};
+
+  // 只导已审核：草稿和待审核还没生效，作废的不能算进去，发给对方对账容易扯皮
+  let docs;
+  if (ids.length) {
+    const ph = ids.map(() => '?').join(',');
+    docs = db.prepare(`SELECT * FROM docs WHERE id IN (${ph}) AND type=? AND status='approved' ORDER BY doc_date, id`)
+      .all(...ids, conf.type)
+      .filter(d => canAccessDoc(ctx, d, { allowSalesperson: true }));
+  } else {
+    // 没勾具体单据＝按当前筛选条件把整批结果导出来
+    const { where, args } = buildDocWhere(conf.type, { ...filter, status: 'approved' }, ctx.user);
+    docs = db.prepare(`SELECT d.* FROM docs d${where} ORDER BY d.doc_date, d.id LIMIT ?`)
+      .all(...args, BATCH_MAX + 1);
+  }
+
+  if (!docs.length) bad('没有可导出的已审核单据（草稿、待审核、作废的不在批量导出范围内）');
+  if (docs.length > BATCH_MAX) bad(`这批超过 ${BATCH_MAX} 张，一次导不完，请把日期范围缩小后分批导出`);
+
+  const range = batchRangeText(docs);
+
+  if (mode === 'summary') {
+    return sendXlsx(ctx, summarySheet({ docs, conf }),
+      `对账单_${conf.label}_${range}_共${docs.length}张.xlsx`);
+  }
+
+  // 每单一份：直接复用现有单据模板，和单独点「导出」得到的文件一模一样
+  const files = [];
+  for (let i = 0; i < docs.length; i++) {
+    const doc = docs[i];
+    files.push({
+      name: `${conf.label}_${doc.sn}${Number(doc.legacy) === 1 ? '_历史' : ''}.xlsx`,
+      data: docSheet(docExportPayload(doc, conf, ctx))
+    });
+    // 上千张时同步循环会把事件循环占住十几秒，期间连页面都打不开
+    if (i % 50 === 49) await new Promise(resolve => setImmediate(resolve));
+  }
+  files.push({ name: '清单.xlsx', data: indexSheet({ docs, conf }) });
+  return sendFile(ctx, zipStore(files), `${conf.label}_${range}_共${docs.length}张.zip`, 'application/zip');
+});
+
+function batchRangeText(docs) {
+  const dates = docs.map(d => d.doc_date).filter(Boolean).sort();
+  if (!dates.length) return '';
+  const a = dates[0], b = dates[dates.length - 1];
+  return a === b ? a : `${a}至${b}`;
+}
+
+/** ZIP 包内的清单：核对包里文件是否齐全 */
+function indexSheet({ docs, conf }) {
+  const isOut = conf.partner === 'customer';
+  const partnerTable = isOut ? 'customers' : 'suppliers';
+  const nameCache = new Map();
+  const partnerName = (id) => {
+    if (!nameCache.has(id)) {
+      nameCache.set(id, db.prepare(`SELECT name FROM ${partnerTable} WHERE id=?`).get(id)?.name || '');
+    }
+    return nameCache.get(id);
+  };
+
+  const rows = [];
+  rows.push([{ v: `${company()}${conf.label}批量导出清单`, s: S.title },
+    { s: S.title }, { s: S.title }, { s: S.title }, { s: S.title }, { s: S.title }, { s: S.title }, { s: S.title }]);
+  rows.push(blank());
+  rows.push(['序号', '单号', '日期', isOut ? '客户' : '供应商', '不含税金额', '税额', '含税金额', '备注']
+    .map(h => ({ v: h, s: S.head })));
+
+  let amtSum = 0, taxSum = 0, inclSum = 0;
+  docs.forEach((d, i) => {
+    const amt = r2(d.total_amount);
+    const tax = r2(d.total_tax);
+    const incl = r2(amt + tax);
+    amtSum += amt; taxSum += tax; inclSum += incl;
+    rows.push([
+      { v: i + 1, s: S.int },
+      { v: d.sn, s: S.text },
+      { v: d.doc_date, s: S.text },
+      { v: partnerName(d.partner_id), s: S.text },
+      { v: amt, s: S.num },
+      { v: tax, s: S.num },
+      { v: incl, s: S.num },
+      { v: [Number(d.legacy) === 1 ? '历史单据' : '', d.remark].filter(Boolean).join('；'), s: S.text }
+    ]);
+  });
+  rows.push([{ v: '合计：', s: S.total }, { s: S.total }, { s: S.total }, { s: S.total },
+    { v: r2(amtSum), s: S.total }, { v: r2(taxSum), s: S.total }, { v: r2(inclSum), s: S.total }, { s: S.total }]);
+
+  return buildXlsx([{
+    name: '清单',
+    cols: [6, 24, 12, 28, 14, 12, 14, 20],
+    rows,
+    merges: [{ s: { r: 0, c: 0 }, e: { r: 0, c: 7 } }]
+  }]);
+}
+
+/**
+ * 汇总对账单：所有勾选单据的明细合成一张表，按日期排序。
+ * 含税、不含税两套金额都列出来——系统里两种口径的单据是混着的，
+ * 只给一套，对方拿到的数跟他账上对不上。
+ */
+function summarySheet({ docs, conf }) {
+  const isOut = conf.partner === 'customer';
+  const ph = docs.map(() => '?').join(',');
+
+  const items = db.prepare(`
+    SELECT i.*, d.doc_date, d.sn,
+           ${isOut ? 'c.name' : 's.name'} AS partner_name,
+           m.name AS material_name, m.brand, m.unit,
+           m.model AS material_model, m.model_edited AS material_model_edited,
+           m.spec AS material_spec, m.type AS material_type, m.sub_unit, m.base_width
+    FROM doc_items i
+    JOIN docs d ON d.id = i.doc_id
+    LEFT JOIN materials m ON m.id = i.material_id
+    LEFT JOIN customers c ON c.id = d.partner_id
+    LEFT JOIN suppliers s ON s.id = d.partner_id
+    WHERE i.doc_id IN (${ph})
+    ORDER BY d.doc_date, d.sn, i.id`).all(...docs.map(d => d.id));
+
+  const rows = [];
+  rows.push([{ v: `${company()}${conf.label}对账单`, s: S.title },
+    { s: S.title }, { s: S.title }, { s: S.title }, { s: S.title }, { s: S.title }, { s: S.title },
+    { s: S.title }, { s: S.title }, { s: S.title }, { s: S.title }, { s: S.title }, { s: S.title },
+    { s: S.title }, { s: S.title }, { s: S.title }]);
+  rows.push([{ v: `期间：${batchRangeText(docs)}　　共 ${docs.length} 张单据　　金额按单据原口径列示，含税与不含税两套并列`, s: S.text }]);
+  rows.push(blank());
+
+  const head = ['序号', '日期', '单号', isOut ? '客户' : '供应商', '产品名称', '品牌', '型号规格',
+    '数量', '单位', '不含税单价', '不含税金额', '税率', '税额', '含税单价', '含税金额', '备注'];
+  rows.push(head.map(h => ({ v: h, s: S.head })));
+
+  let qtySum = 0, amtSum = 0, taxSum = 0, inclSum = 0;
+  items.forEach((it, i) => {
+    const qty = Number(it.qty) || 0;
+    const amount = r2(it.amount);
+    const tax = r2(it.amount_tax);
+    const price = Number(it.price) || 0;
+    const incl = r2(amount + tax);
+    const priceTax = Number(it.price_tax) || (qty ? r2(incl / qty) : 0);
+    // 胶带这类母卷按零单位记账，单位取零单位，数量才是同一把尺子
+    const unit = (it.material_type === 'master' && it.sub_unit && it.sub_unit !== 'mm')
+      ? it.sub_unit : (it.unit || '');
+    qtySum += qty; amtSum += amount; taxSum += tax; inclSum += incl;
+    rows.push([
+      { v: i + 1, s: S.int },
+      { v: it.doc_date, s: S.text },
+      { v: it.sn, s: S.text },
+      { v: it.partner_name || '', s: S.text },
+      { v: it.material_name || '', s: S.text },
+      { v: it.brand || '', s: S.text },
+      { v: exportMaterialModelSpec(it), s: S.text },
+      { v: qty, s: S.num },
+      { v: unit, s: S.text },
+      { v: price, s: S.num },
+      { v: amount, s: S.num },
+      { v: `${Number(it.tax_rate) || 0}%`, s: S.text },
+      { v: tax, s: S.num },
+      { v: priceTax, s: S.num },
+      { v: incl, s: S.num },
+      { v: exportRemark(it), s: S.text }
+    ]);
+  });
+
+  rows.push([{ v: '合计：', s: S.total }, { s: S.total }, { s: S.total }, { s: S.total }, { s: S.total },
+    { s: S.total }, { s: S.total }, { v: r2(qtySum), s: S.total }, { s: S.total },
+    { s: S.total }, { v: r2(amtSum), s: S.total }, { s: S.total }, { v: r2(taxSum), s: S.total },
+    { s: S.total }, { v: r2(inclSum), s: S.total }, { s: S.total }]);
+  rows.push(blank());
+  rows.push([{ v: '注：数量合计跨单位累加（件 / 卷 / 米），仅供参考；对账金额请以不含税金额与含税金额的合计为准。', s: S.note }]);
+
+  return buildXlsx([{
+    name: '对账单',
+    cols: [6, 12, 22, 26, 26, 12, 22, 9, 8, 12, 14, 8, 12, 12, 14, 24],
+    rows,
+    merges: [{ s: { r: 0, c: 0 }, e: { r: 0, c: 15 } }]
+  }]);
 }
 
 /* ==================== 待结转库存清单 ==================== */

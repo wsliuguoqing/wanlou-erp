@@ -1028,45 +1028,62 @@ function voidDoc(ctx, docId) {
 }
 
 /* ---------------- 路由 ---------------- */
+
+/**
+ * 单据筛选条件。
+ * 列表页和批量导出共用这一份——两边各拼一遍迟早走样，导出的单据集合
+ * 跟页面上看到的对不上，对账时最难查。
+ *
+ * @param {string} type  OUT / IN / SRET / PRET
+ * @param {object} q     与列表页同名的一组筛选参数（ctx.query 或前端传的 filter）
+ * @param {object} user  当前用户，用于数据隔离
+ * @returns {{ where: string, args: any[] }}
+ */
+function buildDocWhere(type, q, user) {
+  const { keyword = '', status = '', from = '', to = '', supplier = '', contract = '', model = '',
+    customer = '', product = '', brand = '', material_keyword = '', salesperson = '', source = '' } = q || {};
+  let where = ' WHERE d.type = ?';
+  const args = [type];
+  // 数据隔离：销售员只看客户侧自己的单，采购员只看供应商侧自己的单。
+  if (user.role === 'sales') { where += ' AND (d.created_by = ? OR d.salesperson_id = ?)'; args.push(user.userId, user.userId); }
+  if (user.role === docOwnerRole(type)) { where += ' AND d.created_by = ?'; args.push(user.userId); }
+  if (keyword) { where += ' AND (d.sn LIKE ? OR d.contract_sn LIKE ?)'; args.push(`%${keyword}%`, `%${keyword}%`); }
+  if (contract) { where += ' AND d.contract_sn LIKE ?'; args.push(`%${contract}%`); }
+  if (type === 'IN' && supplier) { where += ' AND EXISTS (SELECT 1 FROM suppliers sf WHERE sf.id=d.partner_id AND sf.name LIKE ?)'; args.push(`%${supplier}%`); }
+  if (type === 'IN' && model) {
+    where += ' AND EXISTS (SELECT 1 FROM doc_items fi JOIN materials fm ON fm.id=fi.material_id WHERE fi.doc_id=d.id AND (fm.model LIKE ? OR (fm.model_edited=0 AND fm.spec LIKE ?)))';
+    args.push(`%${model}%`, `%${model}%`);
+  }
+  if (type === 'OUT') {
+    if (customer) { where += ' AND EXISTS (SELECT 1 FROM customers cf WHERE cf.id=d.partner_id AND cf.name LIKE ?)'; args.push(`%${customer}%`); }
+    if (product) { where += ' AND EXISTS (SELECT 1 FROM doc_items pf JOIN materials pm ON pm.id=pf.material_id WHERE pf.doc_id=d.id AND pm.name LIKE ?)'; args.push(`%${product}%`); }
+    if (brand) { where += ' AND EXISTS (SELECT 1 FROM doc_items bf JOIN materials bm ON bm.id=bf.material_id WHERE bf.doc_id=d.id AND bm.brand LIKE ?)'; args.push(`%${brand}%`); }
+    if (material_keyword) {
+      where += ' AND EXISTS (SELECT 1 FROM doc_items kf JOIN materials km ON km.id=kf.material_id WHERE kf.doc_id=d.id AND (km.name LIKE ? OR km.code LIKE ? OR km.model LIKE ? OR km.spec LIKE ? OR km.brand LIKE ? OR km.barcode LIKE ?))';
+      args.push(...Array(6).fill(`%${material_keyword}%`));
+    }
+    if (salesperson) { where += ' AND EXISTS (SELECT 1 FROM users sf WHERE sf.id=d.salesperson_id AND (sf.name LIKE ? OR sf.employee_no LIKE ?))'; args.push(`%${salesperson}%`, `%${salesperson}%`); }
+    // 客户来源筛选（淘宝 / 拼多多 / 京东 / 抖音 / 转介绍 / 手动填写）
+    if (source) { where += ' AND d.source = ?'; args.push(source); }
+  }
+  if (status) {
+    where += ' AND d.status = ?';
+    args.push(status);
+  } else {
+    // 默认只显示非作废状态的单据(草稿、待审核、已审核、已驳回),需要看作废的单据时手动筛选
+    where += " AND d.status != 'void'";
+  }
+  if (from) { where += ' AND d.doc_date >= ?'; args.push(from); }
+  if (to) { where += ' AND d.doc_date <= ?'; args.push(to); }
+  return { where, args };
+}
+
 function listRoute(type) {
   route('GET', `/api/docs/${type.toLowerCase()}`, async (ctx) => {
     const meta = DOC_META[type];
     ctx.need(meta.view);
-    const { keyword = '', status = '', from = '', to = '', supplier = '', contract = '', model = '', customer = '', product = '', brand = '', material_keyword = '', salesperson = '', source = '' } = ctx.query;
     // 条件单独拼：列表要联表取名称，合计/计数不用联表，两者参数不能混用
-    let where = ' WHERE d.type = ?';
-    const wArgs = [type];
-    // 数据隔离：销售员只看客户侧自己的单，采购员只看供应商侧自己的单。
-    if (ctx.user.role === 'sales') { where += ' AND (d.created_by = ? OR d.salesperson_id = ?)'; wArgs.push(ctx.user.userId, ctx.user.userId); }
-    if (ctx.user.role === docOwnerRole(type)) { where += ' AND d.created_by = ?'; wArgs.push(ctx.user.userId); }
-    if (keyword) { where += ' AND (d.sn LIKE ? OR d.contract_sn LIKE ?)'; wArgs.push(`%${keyword}%`, `%${keyword}%`); }
-    if (contract) { where += ' AND d.contract_sn LIKE ?'; wArgs.push(`%${contract}%`); }
-    if (type === 'IN' && supplier) { where += ' AND EXISTS (SELECT 1 FROM suppliers sf WHERE sf.id=d.partner_id AND sf.name LIKE ?)'; wArgs.push(`%${supplier}%`); }
-    if (type === 'IN' && model) {
-      where += ' AND EXISTS (SELECT 1 FROM doc_items fi JOIN materials fm ON fm.id=fi.material_id WHERE fi.doc_id=d.id AND (fm.model LIKE ? OR (fm.model_edited=0 AND fm.spec LIKE ?)))';
-      wArgs.push(`%${model}%`, `%${model}%`);
-    }
-    if (type === 'OUT') {
-      if (customer) { where += ' AND EXISTS (SELECT 1 FROM customers cf WHERE cf.id=d.partner_id AND cf.name LIKE ?)'; wArgs.push(`%${customer}%`); }
-      if (product) { where += ' AND EXISTS (SELECT 1 FROM doc_items pf JOIN materials pm ON pm.id=pf.material_id WHERE pf.doc_id=d.id AND pm.name LIKE ?)'; wArgs.push(`%${product}%`); }
-      if (brand) { where += ' AND EXISTS (SELECT 1 FROM doc_items bf JOIN materials bm ON bm.id=bf.material_id WHERE bf.doc_id=d.id AND bm.brand LIKE ?)'; wArgs.push(`%${brand}%`); }
-      if (material_keyword) {
-        where += ' AND EXISTS (SELECT 1 FROM doc_items kf JOIN materials km ON km.id=kf.material_id WHERE kf.doc_id=d.id AND (km.name LIKE ? OR km.code LIKE ? OR km.model LIKE ? OR km.spec LIKE ? OR km.brand LIKE ? OR km.barcode LIKE ?))';
-        wArgs.push(...Array(6).fill(`%${material_keyword}%`));
-      }
-      if (salesperson) { where += ' AND EXISTS (SELECT 1 FROM users sf WHERE sf.id=d.salesperson_id AND (sf.name LIKE ? OR sf.employee_no LIKE ?))'; wArgs.push(`%${salesperson}%`, `%${salesperson}%`); }
-      // 客户来源筛选（淘宝 / 拼多多 / 京东 / 抖音 / 转介绍 / 手动填写）
-      if (source) { where += ' AND d.source = ?'; wArgs.push(source); }
-    }
-    if (status) {
-      where += ' AND d.status = ?';
-      wArgs.push(status);
-    } else {
-      // 默认只显示非作废状态的单据(草稿、待审核、已审核、已驳回),需要看作废的单据时手动筛选
-      where += " AND d.status != 'void'";
-    }
-    if (from) { where += ' AND d.doc_date >= ?'; wArgs.push(from); }
-    if (to) { where += ' AND d.doc_date <= ?'; wArgs.push(to); }
+    const { where, args: wArgs } = buildDocWhere(type, ctx.query, ctx.user);
 
     // 合计与总条数要按全部筛选结果算，不受当前页影响
     const agg = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(d.total_amount),0) AS amt FROM docs d' + where)
@@ -1484,4 +1501,4 @@ route('PUT', '/api/docs/:id', async (ctx) => {
 });
 
 
-module.exports = { DOC_META, STATUS_NAME, round2, round3, round4, approveDoc, voidDoc };
+module.exports = { DOC_META, STATUS_NAME, round2, round3, round4, approveDoc, voidDoc, buildDocWhere };

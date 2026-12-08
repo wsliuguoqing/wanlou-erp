@@ -998,6 +998,8 @@ function fitTier(th) {
 /** 这一列至少要留多宽 */
 function fitBase(th, tier, nat) {
   const t = (th.textContent || '').trim();
+  // 勾选列表头只有一个复选框，按普通列留 58px 纯属浪费，会把单号、客户名挤到认不出
+  if (!t && th.querySelector && th.querySelector('input[type=checkbox]')) return 34;
   if (tier === 0) return nat;
   if (FIT_ID.test(t)) return FIT_MIN_ID;
   if (FIT_SPEC.test(t)) return FIT_MIN_SPEC;
