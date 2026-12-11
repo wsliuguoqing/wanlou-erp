@@ -244,6 +244,7 @@ async function saveInvApply(docId) {
     closeDialog();
     toast(`开票申请已提交：${r.sn}`, 'ok');
     refreshNavBadge();
+    if (typeof refreshDashboardNow === 'function') refreshDashboardNow();
     if (App.route === 'invoices') loadInvList();
     if (App.route === 'out' && typeof loadDocList === 'function') loadDocList('out');
   } catch (e) { toast(e.message, 'err'); }
@@ -361,6 +362,12 @@ async function openInvDetail(id) {
     `,
     footer
   });
+
+  // 打开详情就算「已看到结果」：销售的红点和看板待办要跟着消失
+  if (r.status === 'issued') {
+    refreshNavBadge();
+    if (typeof refreshDashboardNow === 'function') refreshDashboardNow();
+  }
 }
 
 function invSize(n) {
@@ -448,6 +455,7 @@ async function invIssue(id) {
     if (App.route === 'invoices') loadInvList();
     if (App.route === 'out' && typeof loadDocList === 'function') loadDocList('out');
     refreshNavBadge();
+    if (typeof refreshDashboardNow === 'function') refreshDashboardNow();
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -460,6 +468,7 @@ async function invReject(id) {
     toast('已驳回', 'ok');
     if (App.route === 'invoices') loadInvList();
     refreshNavBadge();
+    if (typeof refreshDashboardNow === 'function') refreshDashboardNow();
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -471,5 +480,6 @@ async function invCancel(id) {
     toast('已撤回', 'ok');
     if (App.route === 'invoices') loadInvList();
     refreshNavBadge();
+    if (typeof refreshDashboardNow === 'function') refreshDashboardNow();
   } catch (e) { toast(e.message, 'err'); }
 }

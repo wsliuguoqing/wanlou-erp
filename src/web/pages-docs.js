@@ -1423,136 +1423,147 @@ async function openDocDetail(key, id) {
   const conf = DOC_CONF[key];
   try {
     const d = await api(`${conf.api}/${id}`);
-    // 入库单和采购退货单不显示成本与毛利
-    const showCost = can('cost.view') && key !== 'in' && key !== 'pret';
-    // 只有单里真的有母卷（可拆零）行时才显示分切列；每行都渲染单元格，
-    // 否则整进整出的行会少一格，后面所有列都往左错位
-    const hasCutCol = key === 'out' && d.items.some(it => it.material_type === 'master');
-    // 单据按当时录入的口径显示：含税单看含税单价/含税金额，不含税单看未税金额
-    const taxMode = d.tax_mode === 'incl' ? 'incl' : 'excl';
-    const taxRate = Number(d.tax_rate) || 0;
-    const taxWord = taxMode === 'incl' ? '含税' : '不含税';
-    const linePrice = it => (taxMode === 'incl'
-      ? (Number(it.price_tax) || Number(it.price) || 0)
-      : (Number(it.price) || 0));
-    const lineAmount = it => (taxMode === 'incl'
-      ? (Number(it.amount) || 0) + (Number(it.amount_tax) || 0)
-      : (Number(it.amount) || 0));
-    const items = d.items.map(it => `<tr>
-      <td class="mono">${esc(it.material_code || '')}</td>
-      <td>${esc(it.material_brand || '—')}</td>
-      <td>${esc(it.material_name)}</td>
-      <td>${materialModelSpec(it) || '<span class="hint">—</span>'}</td>
-      ${hasCutCol ? `<td class="num">${it.material_type !== 'master' ? '<span class="hint">—</span>'
-        : it.cut_width ? it.cut_width + 'mm' : `整${esc(it.unit || '卷')}`}</td>` : ''}
-      <td class="num">${formatItemQuantity(it, key)}</td>
-      <td class="r num">${money(linePrice(it))} / ${esc(it.unit || '')}</td>
-      <td class="r num"><b>${money(lineAmount(it))}</b></td>
-      ${showCost ? `<td class="r num" style="color:var(--muted)">${formatCostWithUnit(it.cost_price, it)}</td>
-      <td class="r num" style="color:var(--muted)">${formatCost(it.cost_amount)}</td>` : ''}
-    </tr>`).join('');
-
-    const totalAmount = d.total_amount || 0;      // 不含税合计（成本/毛利口径）
-    const totalTax = Number(d.total_tax) || 0;
-    const totalIncl = Math.round((totalAmount + totalTax) * 100) / 100;
-    const totalCost = d.total_cost || 0;
-    const profit = totalAmount - totalCost;
-
-    const actions = [];
-    // 导出按钮：所有单据都能导出 Excel
-    actions.push(`<button class="btn" onclick="exportDoc('${key}',${d.id},'doc')">导出 Excel</button>`);
-    if (key === 'out' || key === 'sret') {
-      actions.push(`<button class="btn" onclick="exportDoc('${key}',${d.id},'delivery')">导出送货单</button>`);
-    }
-    // 出库单：A4 版式预览、打印、导出 PDF（抬头带公司 logo）
-    if (key === 'out') {
-      actions.push(`<button class="btn primary" onclick="pdfOutDoc(${d.id})">导出 PDF</button>`);
-      actions.push(`<button class="btn" onclick="previewOutDoc(${d.id})">预览出库单</button>`);
-      actions.push(`<button class="btn" onclick="printOutDoc(${d.id})">打印出库单</button>`);
-    }
-
-    // 老系统迁来的历史单据：只读档案，除导出/打印外不给任何流转按钮
-    const legacy = Number(d.legacy) === 1;
-
-    if (!legacy && (d.status === 'draft' || d.status === 'rejected')) {
-      if (can(conf.permEdit)) actions.push(`<button class="btn" onclick="closeDialog();openDocForm('${key}',${d.id})">编辑</button>`);
-      actions.push(`<button class="btn primary" onclick="submitDoc(${d.id},'${key}')">提交审批</button>`);
-    }
-    if (!legacy && d.status === 'pending' && can(conf.permAudit)) {
-      actions.push(`<button class="btn" onclick="rejectDoc(${d.id},'${key}')">驳回</button>`);
-      actions.push(`<button class="btn primary" onclick="approveDoc(${d.id},'${key}')">审核通过</button>`);
-    }
-    if (!legacy && d.status === 'approved') {
-      if (['out', 'sret'].includes(key) && can('payment.receive')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalIncl},${d.paid_amount || 0},'receive','${key}')">登记收款</button>`);
-      if (['in', 'pret'].includes(key) && can('payment.pay')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalIncl},${d.paid_amount || 0},'pay','${key}')">登记付款</button>`);
-      if (can(conf.permVoid)) actions.push(`<button class="btn danger" onclick="voidDoc(${d.id},'${key}','${esc(d.sn)}')">作废</button>`);
-    }
-
-    // 开票入口独立成一块：历史迁移单据不给编辑/审批按钮，但补开发票是要的
-    if (key === 'out' && d.status === 'approved') {
-      const ir = d.invoice || null;
-      const busy = ir && ir.status === 'pending';           // 已有一张申请在处理
-      const done = (ir && ir.status === 'issued') || Number(d.invoice_status) === 1;
-      if (can('invoice.apply') && !busy && !done) {
-        actions.push(`<button class="btn primary" onclick="openInvApply(${d.id})">${ir && ir.status === 'rejected' ? '重新申请开票' : '申请开票'}</button>`);
-      }
-      if (ir) actions.push(`<button class="btn" onclick="openInvDetail(${ir.id})">查看开票</button>`);
-      // 应急用：线下已开票但忘了走流程时，财务/主管可以直接标记
-      if ((can('invoice.manage') || can('outbound.invoice')) && !busy) {
-        actions.push(`<button class="btn" onclick="toggleInvoice(${d.id},${d.invoice_status},'${key}')">${d.invoice_status ? '取消开票' : '标记已开票'}</button>`);
-      }
-    }
-
-    openDialog({
-      title: `${conf.title} ${d.sn}`,
-      size: 'lg',
-      body: `
-        <div style="display:flex;gap:12px;align-items:center;margin-bottom:16px">
-          ${statusTag(d.status)}
-          ${legacy ? '<span class="tag mute" title="老系统迁移的历史单据，只读，不影响库存与应收">历史单据</span>' : ''}
-          ${key !== 'in' && key !== 'pret' ? payTag(d.pay_status) : ''}
-          ${key === 'out' ? invDocTag(d) : ''}
-        </div>
-        ${legacy && d.status === 'pending' ? '<div class="hint" style="margin:-8px 0 14px">这张单在老系统里处于未审核状态，迁移时按只读历史档案保留，不进入新系统的审批流程，也无需处理。</div>' : ''}
-        <div class="form-grid" style="margin-bottom:18px">
-          <div><div class="hint">${conf.partnerLabel}</div><div>${esc(d.partner?.name || '—')}</div></div>
-          <div><div class="hint">日期</div><div class="num">${esc(d.doc_date)}</div></div>
-          <div><div class="hint">仓库</div><div>${esc(d.warehouse_name)}</div></div>
-          <div><div class="hint">合同号</div><div class="mono">${esc(d.contract_sn || '—')}</div></div>
-          ${key === 'out' && d.source ? `<div><div class="hint">客户来源</div><div>${esc(d.source)}</div></div>` : ''}
-          <div><div class="hint">制单人</div><div>${esc(d.creator_name)}</div></div>
-          ${d.auditor_name ? `<div><div class="hint">审核人</div><div>${esc(d.auditor_name)}</div></div>` : ''}
-          ${d.carrier ? `<div><div class="hint">承运人</div><div>${esc(d.carrier)}</div></div>` : ''}
-          ${d.receiver ? `<div><div class="hint">收货人</div><div>${esc(d.receiver)} ${esc(d.receiver_phone || '')}</div></div>` : ''}
-        </div>
-        ${d.receiver_addr ? `<div class="hint" style="margin-bottom:14px">收货地址：${esc(d.receiver_addr)}</div>` : ''}
-        ${d.audit_reason ? `<div class="banner warn">驳回原因：${esc(d.audit_reason)}</div>` : ''}
-        ${d.void_reason ? `<div class="banner warn">作废原因：${esc(d.void_reason)}</div>` : ''}
-
-        <div class="sec">明细</div>
-        <table class="items">
-          <thead><tr><th style="width:96px">编号</th><th style="width:80px">品牌</th><th>物料</th><th style="width:150px">规格型号</th>
-            ${hasCutCol ? '<th>分切</th>' : ''}
-            <th class="r">数量</th><th class="r">${taxWord}单价</th><th class="r">${taxWord}金额</th>
-            ${showCost ? '<th class="r">成本单价</th><th class="r">成本金额</th>' : ''}
-          </tr></thead>
-          <tbody>${items}</tbody>
-        </table>
-
-        <div style="display:flex;justify-content:flex-end;align-items:flex-end;gap:30px;padding-top:16px;margin-top:8px;border-top:1px solid var(--line-2)">
-          ${showCost ? `<div><div class="hint">成本合计（不含税）</div><b class="num">${money(totalCost)}</b></div>
-          <div><div class="hint">毛利 / 毛利率（不含税）</div><b class="num" style="color:${profit >= 0 ? 'var(--brand)' : 'var(--rust)'}">${money(profit)}
-            <span style="font-size:12px;font-weight:400">${totalAmount > 0 ? ((profit / totalAmount) * 100).toFixed(2) + '%' : ''}</span></b></div>` : ''}
-          <div><div class="hint">不含税合计</div><b class="num" style="font-size:${taxMode === 'excl' && taxRate > 0 ? '17px' : '14px'}">${money(totalAmount)}</b></div>
-          <div><div class="hint">税额（${taxRate}%）</div><b class="num" style="color:var(--muted)">${money(totalTax)}</b></div>
-          <div><div class="hint">含税合计</div><b class="num" style="font-size:${taxMode === 'incl' && taxRate > 0 ? '17px' : '14px'}">${money(totalIncl)}</b></div>
-        </div>
-        ${d.remark ? `<div class="hint" style="margin-top:12px">备注：${esc(d.remark)}</div>` : ''}
-        ${!legacy && d.status === 'approved' && (key === 'out' || key === 'sret') ? `<div class="hint" style="margin-top:12px">已收付款 ${money(d.paid_amount)}，未结 ${money(totalIncl - (d.paid_amount || 0))}（按含税合计）</div>` : ''}
-      `,
-      footer: `${actions.join('')}<button class="btn" onclick="closeDialog()">关闭</button>`
-    });
+    openDialog(docDetailView(key, d));
   } catch (e) { toast(e.message, 'err'); }
+}
+
+/** 详情弹窗的完整内容（标题 + 正文 + 按钮）。拆成纯函数，
+ *  开票标记一改就能就地重画，不用关掉弹窗再重新打开。 */
+function docDetailView(key, d) {
+  const conf = DOC_CONF[key];
+  // 入库单和采购退货单不显示成本与毛利
+  const showCost = can('cost.view') && key !== 'in' && key !== 'pret';
+  // 只有单里真的有母卷（可拆零）行时才显示分切列；每行都渲染单元格，
+  // 否则整进整出的行会少一格，后面所有列都往左错位
+  const hasCutCol = key === 'out' && d.items.some(it => it.material_type === 'master');
+  // 单据按当时录入的口径显示：含税单看含税单价/含税金额，不含税单看未税金额
+  const taxMode = d.tax_mode === 'incl' ? 'incl' : 'excl';
+  const taxRate = Number(d.tax_rate) || 0;
+  const taxWord = taxMode === 'incl' ? '含税' : '不含税';
+  const linePrice = it => (taxMode === 'incl'
+    ? (Number(it.price_tax) || Number(it.price) || 0)
+    : (Number(it.price) || 0));
+  const lineAmount = it => (taxMode === 'incl'
+    ? (Number(it.amount) || 0) + (Number(it.amount_tax) || 0)
+    : (Number(it.amount) || 0));
+  const items = d.items.map(it => `<tr>
+    <td class="mono">${esc(it.material_code || '')}</td>
+    <td>${esc(it.material_brand || '—')}</td>
+    <td>${esc(it.material_name)}</td>
+    <td>${materialModelSpec(it) || '<span class="hint">—</span>'}</td>
+    ${hasCutCol ? `<td class="num">${it.material_type !== 'master' ? '<span class="hint">—</span>'
+      : it.cut_width ? it.cut_width + 'mm' : `整${esc(it.unit || '卷')}`}</td>` : ''}
+    <td class="num">${formatItemQuantity(it, key)}</td>
+    <td class="r num">${money(linePrice(it))} / ${esc(it.unit || '')}</td>
+    <td class="r num"><b>${money(lineAmount(it))}</b></td>
+    ${showCost ? `<td class="r num" style="color:var(--muted)">${formatCostWithUnit(it.cost_price, it)}</td>
+    <td class="r num" style="color:var(--muted)">${formatCost(it.cost_amount)}</td>` : ''}
+  </tr>`).join('');
+
+  const totalAmount = d.total_amount || 0;      // 不含税合计（成本/毛利口径）
+  const totalTax = Number(d.total_tax) || 0;
+  const totalIncl = Math.round((totalAmount + totalTax) * 100) / 100;
+  const totalCost = d.total_cost || 0;
+  const profit = totalAmount - totalCost;
+
+  const actions = [];
+  // 导出按钮：所有单据都能导出 Excel
+  actions.push(`<button class="btn" onclick="exportDoc('${key}',${d.id},'doc')">导出 Excel</button>`);
+  if (key === 'out' || key === 'sret') {
+    actions.push(`<button class="btn" onclick="exportDoc('${key}',${d.id},'delivery')">导出送货单</button>`);
+  }
+  // 出库单：A4 版式预览、打印、导出 PDF（抬头带公司 logo）
+  if (key === 'out') {
+    actions.push(`<button class="btn primary" onclick="pdfOutDoc(${d.id})">导出 PDF</button>`);
+    actions.push(`<button class="btn" onclick="previewOutDoc(${d.id})">预览出库单</button>`);
+    actions.push(`<button class="btn" onclick="printOutDoc(${d.id})">打印出库单</button>`);
+  }
+
+  // 老系统迁来的历史单据：只读档案，除导出/打印外不给任何流转按钮
+  const legacy = Number(d.legacy) === 1;
+
+  if (!legacy && (d.status === 'draft' || d.status === 'rejected')) {
+    if (can(conf.permEdit)) actions.push(`<button class="btn" onclick="closeDialog();openDocForm('${key}',${d.id})">编辑</button>`);
+    actions.push(`<button class="btn primary" onclick="submitDoc(${d.id},'${key}')">提交审批</button>`);
+  }
+  if (!legacy && d.status === 'pending' && can(conf.permAudit)) {
+    actions.push(`<button class="btn" onclick="rejectDoc(${d.id},'${key}')">驳回</button>`);
+    actions.push(`<button class="btn primary" onclick="approveDoc(${d.id},'${key}')">审核通过</button>`);
+  }
+  if (!legacy && d.status === 'approved') {
+    if (['out', 'sret'].includes(key) && can('payment.receive')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalIncl},${d.paid_amount || 0},'receive','${key}')">登记收款</button>`);
+    if (['in', 'pret'].includes(key) && can('payment.pay')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalIncl},${d.paid_amount || 0},'pay','${key}')">登记付款</button>`);
+    if (can(conf.permVoid)) actions.push(`<button class="btn danger" onclick="voidDoc(${d.id},'${key}','${esc(d.sn)}')">作废</button>`);
+  }
+
+  // 开票入口独立成一块：历史迁移单据不给编辑/审批按钮，但补开发票是要的
+  if (key === 'out' && d.status === 'approved') {
+    const ir = d.invoice || null;
+    const busy = ir && ir.status === 'pending';           // 已有一张申请在处理
+    const done = (ir && ir.status === 'issued') || Number(d.invoice_status) === 1;
+    if (can('invoice.apply') && !busy && !done) {
+      actions.push(`<button class="btn primary" onclick="openInvApply(${d.id})">${ir && ir.status === 'rejected' ? '重新申请开票' : '申请开票'}</button>`);
+    }
+    if (ir) actions.push(`<button class="btn" onclick="openInvDetail(${ir.id})">查看开票</button>`);
+    // 应急用：线下已开票、但没走申请流程时，财务/主管可以直接改标记。
+    // 已经有正式申请开完票的单据不给这个按钮——那种情况以申请为准，
+    // 否则只改标记、标签仍按申请显示「已开票」，点下去看着就是没反应。
+    const manualMark = !(ir && ir.status === 'issued');
+    if (manualMark && (can('invoice.manage') || can('outbound.invoice'))) {
+      const marked = Number(d.invoice_status) === 1;
+      actions.push(`<button class="btn" onclick="toggleInvoice(${d.id},${marked ? 1 : 0},'${key}')">${marked ? '取消开票' : '标记已开票'}</button>`);
+    }
+  }
+
+  return {
+    title: `${conf.title} ${d.sn}`,
+    size: 'lg',
+    body: `
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:16px">
+        ${statusTag(d.status)}
+        ${legacy ? '<span class="tag mute" title="老系统迁移的历史单据，只读，不影响库存与应收">历史单据</span>' : ''}
+        ${key !== 'in' && key !== 'pret' ? payTag(d.pay_status) : ''}
+        ${key === 'out' ? invDocTag(d) : ''}
+      </div>
+      ${legacy && d.status === 'pending' ? '<div class="hint" style="margin:-8px 0 14px">这张单在老系统里处于未审核状态，迁移时按只读历史档案保留，不进入新系统的审批流程，也无需处理。</div>' : ''}
+      <div class="form-grid" style="margin-bottom:18px">
+        <div><div class="hint">${conf.partnerLabel}</div><div>${esc(d.partner?.name || '—')}</div></div>
+        <div><div class="hint">日期</div><div class="num">${esc(d.doc_date)}</div></div>
+        <div><div class="hint">仓库</div><div>${esc(d.warehouse_name)}</div></div>
+        <div><div class="hint">合同号</div><div class="mono">${esc(d.contract_sn || '—')}</div></div>
+        ${key === 'out' && d.source ? `<div><div class="hint">客户来源</div><div>${esc(d.source)}</div></div>` : ''}
+        <div><div class="hint">制单人</div><div>${esc(d.creator_name)}</div></div>
+        ${d.auditor_name ? `<div><div class="hint">审核人</div><div>${esc(d.auditor_name)}</div></div>` : ''}
+        ${d.carrier ? `<div><div class="hint">承运人</div><div>${esc(d.carrier)}</div></div>` : ''}
+        ${d.receiver ? `<div><div class="hint">收货人</div><div>${esc(d.receiver)} ${esc(d.receiver_phone || '')}</div></div>` : ''}
+      </div>
+      ${d.receiver_addr ? `<div class="hint" style="margin-bottom:14px">收货地址：${esc(d.receiver_addr)}</div>` : ''}
+      ${d.audit_reason ? `<div class="banner warn">驳回原因：${esc(d.audit_reason)}</div>` : ''}
+      ${d.void_reason ? `<div class="banner warn">作废原因：${esc(d.void_reason)}</div>` : ''}
+
+      <div class="sec">明细</div>
+      <table class="items">
+        <thead><tr><th style="width:96px">编号</th><th style="width:80px">品牌</th><th>物料</th><th style="width:150px">规格型号</th>
+          ${hasCutCol ? '<th>分切</th>' : ''}
+          <th class="r">数量</th><th class="r">${taxWord}单价</th><th class="r">${taxWord}金额</th>
+          ${showCost ? '<th class="r">成本单价</th><th class="r">成本金额</th>' : ''}
+        </tr></thead>
+        <tbody>${items}</tbody>
+      </table>
+
+      <div style="display:flex;justify-content:flex-end;align-items:flex-end;gap:30px;padding-top:16px;margin-top:8px;border-top:1px solid var(--line-2)">
+        ${showCost ? `<div><div class="hint">成本合计（不含税）</div><b class="num">${money(totalCost)}</b></div>
+        <div><div class="hint">毛利 / 毛利率（不含税）</div><b class="num" style="color:${profit >= 0 ? 'var(--brand)' : 'var(--rust)'}">${money(profit)}
+          <span style="font-size:12px;font-weight:400">${totalAmount > 0 ? ((profit / totalAmount) * 100).toFixed(2) + '%' : ''}</span></b></div>` : ''}
+        <div><div class="hint">不含税合计</div><b class="num" style="font-size:${taxMode === 'excl' && taxRate > 0 ? '17px' : '14px'}">${money(totalAmount)}</b></div>
+        <div><div class="hint">税额（${taxRate}%）</div><b class="num" style="color:var(--muted)">${money(totalTax)}</b></div>
+        <div><div class="hint">含税合计</div><b class="num" style="font-size:${taxMode === 'incl' && taxRate > 0 ? '17px' : '14px'}">${money(totalIncl)}</b></div>
+      </div>
+      ${d.remark ? `<div class="hint" style="margin-top:12px">备注：${esc(d.remark)}</div>` : ''}
+      ${!legacy && d.status === 'approved' && (key === 'out' || key === 'sret') ? `<div class="hint" style="margin-top:12px">已收付款 ${money(d.paid_amount)}，未结 ${money(totalIncl - (d.paid_amount || 0))}（按含税合计）</div>` : ''}
+    `,
+    footer: `${actions.join('')}<button class="btn" onclick="closeDialog()">关闭</button>`
+  };
 }
 
 async function approveDoc(id, key) {
@@ -1658,10 +1669,21 @@ function voidDoc(id, key, sn) {
 }
 
 async function toggleInvoice(id, cur, key) {
+  const next = Number(cur) === 1 ? 0 : 1;
+  if (!next && !confirm('把这张单据改回「未开票」？\n只改单据上的开票标记，已上传的发票文件和申请记录都不会删。')) return;
   try {
-    await api(`/docs/${id}/invoice`, 'POST', { invoice_status: cur ? 0 : 1 });
-    toast(cur ? '已取消开票标记' : '已标记开票', 'ok');
-    loadDocList(key);
+    await api(`/docs/${id}/invoice`, 'POST', { invoice_status: next });
+    toast(next ? '已标记为已开票' : '已取消开票标记', 'ok');
+    // 就地重画详情弹窗：标签和按钮立刻跟着变
+    let redrawn = false;
+    try {
+      const fresh = await api(`${DOC_CONF[key].api}/${id}`);
+      const view = docDetailView(key, fresh);
+      redrawn = refreshDialogBody('#modal-root .dialog', view.body, view.footer);
+    } catch { /* 重画失败就走关窗兜底 */ }
+    if (!redrawn) closeDialog();
+    if (typeof loadDocList === 'function') loadDocList(key);
+    if (typeof refreshNavBadge === 'function') refreshNavBadge();
   } catch (e) { toast(e.message, 'err'); }
 }
 

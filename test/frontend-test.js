@@ -492,6 +492,31 @@ console.log('\n--- 侧栏结构 ---\n');
   }
 }
 
+/* 开票标记与看板联动：按钮点下去必须看得见变化，处理完事项看板要跟着变 */
+console.log('\n--- 开票标记与看板联动 ---\n');
+{
+  const docs = fs.readFileSync(path.join(WEB, 'pages-docs.js'), 'utf8');
+  const inv = fs.readFileSync(path.join(WEB, 'pages-invoice.js'), 'utf8');
+  const rep = fs.readFileSync(path.join(WEB, 'pages-reports.js'), 'utf8');
+  const has = (cond, ok, msg) => { if (cond) pass(ok); else fail(msg); };
+
+  has(/function docDetailView\(key, d\)/.test(docs) && /openDialog\(docDetailView\(key, d\)\)/.test(docs),
+    '单据详情拆成 docDetailView，开票标记改完能就地重画',
+    '详情弹窗内容写死在 openDocDetail 里，标记改了没法刷新，只能关掉重开');
+  has(/refreshDialogBody\('#modal-root \.dialog', view\.body, view\.footer\)/.test(docs),
+    '标记/取消开票后只换弹窗正文，标签和按钮立刻跟着变',
+    '点完不刷新弹窗，用户看到的状态还是旧的，像点了个没反应的按钮');
+  has(/manualMark/.test(docs) && /ir\.status === 'issued'/.test(docs),
+    '已走申请开完票的单据不再给「取消开票」，状态以申请为准',
+    '两处状态并存：只改标记时标签仍按申请显示已开票，点了看着像没反应');
+  has(/function refreshDashboardNow\(\)/.test(rep),
+    '看板提供 refreshDashboardNow，别的页面处理完事项能立即重算',
+    '没有即时刷新入口，开票完成后首页数字和待办都停在处理前');
+  has(/refreshDashboardNow\(\);/.test(inv) && /dashAutoRefresh/.test(rep),
+    '开票完成/驳回/撤回/申请后刷新看板，停在首页还会每 60 秒自刷',
+    'invIssue 只刷角标不刷看板，首页待办要手动切页才消失');
+}
+
 console.log('\n========== 检查结束 ==========');console.log(failed ? `发现 ${failed} 个问题` : '全部通过');
 console.log('');
 process.exit(failed ? 1 : 0);

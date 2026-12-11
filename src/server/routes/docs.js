@@ -1374,10 +1374,18 @@ route('POST', '/api/docs/:id/invoice', async (ctx) => {
   const id = Number(ctx.params.id);
   const doc = db.prepare('SELECT * FROM docs WHERE id=?').get(id);
   if (!doc) notFound('单据不存在');
-  assertWritable(doc);
-  db.prepare('UPDATE docs SET invoice_status=? WHERE id=?').run(Number(ctx.body.invoice_status) || 1, id);
-  logAction(ctx, 'invoice', doc.type.toLowerCase(), `${doc.sn} 开票状态更新`);
-  return {};
+  if (doc.type !== 'OUT') bad('只有出库单需要开票');
+  if (doc.status !== 'approved') bad('只有已审核的出库单才能改开票状态');
+  // 历史迁移单据允许改开票标记：只写 docs.invoice_status，不写库存流水、不动金额，
+  // 老系统留下的单子恰恰最需要补开票做账期对账（和「申请开票」的口径保持一致）
+  const next = Number(ctx.body.invoice_status) === 1 ? 1 : 0;
+  if (!next) {
+    const issued = db.prepare("SELECT sn FROM invoice_requests WHERE doc_id=? AND status='issued'").get(id);
+    if (issued) bad(`这张单的开票结论已由申请 ${issued.sn} 完成，要撤销请到开票管理里处理`);
+  }
+  db.prepare('UPDATE docs SET invoice_status=? WHERE id=?').run(next, id);
+  logAction(ctx, 'invoice', doc.type.toLowerCase(), `${doc.sn} 开票状态更新为${next ? '已开票' : '未开票'}`);
+  return { invoice_status: next };
 });
 
 /* ---------------- 数值工具 ---------------- */

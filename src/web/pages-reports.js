@@ -137,6 +137,37 @@ page('dashboard').afterRender = async () => {
   } catch (e) { /* 看板容错，不打断 */ }
 };
 
+/* 看板的即时刷新：别处（开票完成、审核通过…）处理完事项后调一下，
+   用户不用手动切页面才能看到数字和待办变 */
+function refreshDashboardNow() {
+  if (!App.user || App.route !== 'dashboard') return;
+  const fn = PAGES.dashboard && PAGES.dashboard.afterRender;
+  if (typeof fn !== 'function') return;
+  Promise.resolve().then(() => fn()).catch(() => {});
+}
+
+/* 停在首页时每 60 秒自己重算一遍：别人刚提交的申请、别的窗口刚开的票也能浮出来 */
+let DASH_TICK = null;
+function dashAutoRefresh() {
+  if (DASH_TICK) { clearInterval(DASH_TICK); DASH_TICK = null; }
+  if (App.route !== 'dashboard') return;
+  DASH_TICK = setInterval(() => {
+    if (App.route !== 'dashboard') return;
+    if (document.querySelector('.mask')) return;   // 正在弹窗里操作，别打断
+    refreshDashboardNow();
+  }, 60000);
+}
+
+/* afterRender 外面包一层：每次渲染重挂计时器，并避免并发重入 */
+let DASH_BUSY = false;
+const dashAfterRender = page('dashboard').afterRender;
+page('dashboard').afterRender = function () {
+  if (DASH_BUSY) return Promise.resolve();
+  DASH_BUSY = true;
+  return Promise.resolve(dashAfterRender.apply(this, arguments))
+    .catch(() => {})
+    .then(() => { DASH_BUSY = false; dashAutoRefresh(); });
+};
 /* 看板上的待办清单：点一行直接打开单据，不用先跳到列表再找 */
 function renderDashTodo(list) {
   const box = document.getElementById('dash-todo');
