@@ -382,7 +382,7 @@ page('settings', () => {
     </div>
     <div class="card pad">
       <div class="sec">数据备份</div>
-      <p class="hint" style="margin-bottom:12px">建议每天下班前备份一次。备份文件是完整的数据库文件，换电脑时直接用新文件替换即可。</p>
+      <p class="hint" style="margin-bottom:12px">建议每天下班前备份一次。备份是一个 ZIP 包：里面含完整数据库 <b>wanlou.db</b>，以及已上传的发票原件（files/invoices）。换电脑时把 wanlou.db 放回 data 目录、files 目录一并拷过去即可。</p>
       <button class="btn primary" onclick="downloadBackup()">立即下载备份</button>
     </div>
     <div class="bar" style="margin-top:16px;justify-content:flex-end">

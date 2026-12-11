@@ -56,7 +56,7 @@ function makeDocListPage(key) {
         <td class="r num"><b>${money(r.total_amount)}</b></td>
         ${showCostCol ? `<td class="r num">${money(r.total_cost)}</td>` : ''}
         ${showCostCol ? `<td class="r num" style="color:var(--brand)">${money((r.total_amount || 0) - (r.total_cost || 0))}</td>` : ''}
-        <td>${statusTag(r.status)}${Number(r.legacy) === 1 ? ' <span class="tag mute" title="老系统迁移的历史单据，只读，不影响库存与应收">历史</span>' : ''}${r.return_status === 'full' ? ' <span class="tag no">已全退</span>' : r.return_status === 'partial' ? ' <span class="tag wait">部分退货</span>' : ''}</td>
+        <td>${statusTag(r.status)}${Number(r.legacy) === 1 ? ' <span class="tag mute" title="老系统迁移的历史单据，只读，不影响库存与应收">历史</span>' : ''}${key === 'out' ? invListTag(r) : ''}${r.return_status === 'full' ? ' <span class="tag no">已全退</span>' : r.return_status === 'partial' ? ' <span class="tag wait">部分退货</span>' : ''}</td>
         ${showPayCol ? `<td>${payTag(r.pay_status)}</td>` : ''}
         <td>
           <button class="btn sm" onclick="openDocDetail('${key}',${r.id})">查看</button>
@@ -1483,10 +1483,24 @@ async function openDocDetail(key, id) {
       actions.push(`<button class="btn primary" onclick="approveDoc(${d.id},'${key}')">审核通过</button>`);
     }
     if (!legacy && d.status === 'approved') {
-      if (key === 'out' && can('outbound.invoice')) actions.push(`<button class="btn" onclick="toggleInvoice(${d.id},${d.invoice_status},'${key}')">${d.invoice_status ? '取消开票' : '标记已开票'}</button>`);
       if (['out', 'sret'].includes(key) && can('payment.receive')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalIncl},${d.paid_amount || 0},'receive','${key}')">登记收款</button>`);
       if (['in', 'pret'].includes(key) && can('payment.pay')) actions.push(`<button class="btn" onclick="openPayment(${d.id},'${d.sn}',${totalIncl},${d.paid_amount || 0},'pay','${key}')">登记付款</button>`);
       if (can(conf.permVoid)) actions.push(`<button class="btn danger" onclick="voidDoc(${d.id},'${key}','${esc(d.sn)}')">作废</button>`);
+    }
+
+    // 开票入口独立成一块：历史迁移单据不给编辑/审批按钮，但补开发票是要的
+    if (key === 'out' && d.status === 'approved') {
+      const ir = d.invoice || null;
+      const busy = ir && ir.status === 'pending';           // 已有一张申请在处理
+      const done = (ir && ir.status === 'issued') || Number(d.invoice_status) === 1;
+      if (can('invoice.apply') && !busy && !done) {
+        actions.push(`<button class="btn primary" onclick="openInvApply(${d.id})">${ir && ir.status === 'rejected' ? '重新申请开票' : '申请开票'}</button>`);
+      }
+      if (ir) actions.push(`<button class="btn" onclick="openInvDetail(${ir.id})">查看开票</button>`);
+      // 应急用：线下已开票但忘了走流程时，财务/主管可以直接标记
+      if ((can('invoice.manage') || can('outbound.invoice')) && !busy) {
+        actions.push(`<button class="btn" onclick="toggleInvoice(${d.id},${d.invoice_status},'${key}')">${d.invoice_status ? '取消开票' : '标记已开票'}</button>`);
+      }
     }
 
     openDialog({
@@ -1497,7 +1511,7 @@ async function openDocDetail(key, id) {
           ${statusTag(d.status)}
           ${legacy ? '<span class="tag mute" title="老系统迁移的历史单据，只读，不影响库存与应收">历史单据</span>' : ''}
           ${key !== 'in' && key !== 'pret' ? payTag(d.pay_status) : ''}
-          ${key === 'out' && d.invoice_status ? '<span class="tag info">已开票</span>' : key === 'out' ? '<span class="tag mute">未开票</span>' : ''}
+          ${key === 'out' ? invDocTag(d) : ''}
         </div>
         ${legacy && d.status === 'pending' ? '<div class="hint" style="margin:-8px 0 14px">这张单在老系统里处于未审核状态，迁移时按只读历史档案保留，不进入新系统的审批流程，也无需处理。</div>' : ''}
         <div class="form-grid" style="margin-bottom:18px">
@@ -1649,6 +1663,29 @@ async function toggleInvoice(id, cur, key) {
     toast(cur ? '已取消开票标记' : '已标记开票', 'ok');
     loadDocList(key);
   } catch (e) { toast(e.message, 'err'); }
+}
+
+/* 详情弹窗上的开票状态：优先按「最近一次申请」，没有再按单据上的开票标记 */
+function invDocTag(d) {
+  const ir = d && d.invoice;
+  if (ir) {
+    if (ir.status === 'pending') return '<span class="tag wait" title="已提交开票申请，等财务处理">待开票</span>';
+    if (ir.status === 'issued') return '<span class="tag ok">已开票</span>';
+    if (ir.status === 'rejected') return `<span class="tag no" title="${esc(ir.reject_reason || '')}">开票被驳回</span>`;
+    if (ir.status === 'cancelled') return '<span class="tag mute">开票申请已撤回</span>';
+  }
+  if (Number(d.invoice_status) === 1) return '<span class="tag info">已开票</span>';
+  if (Number(d.invoice_status) === 2) return '<span class="tag info">随货开票</span>';
+  return '<span class="tag mute">未开票</span>';
+}
+
+/* 列表里的开票标签（只给出需要关注的三种状态，未申请就不占地方） */
+function invListTag(r) {
+  const s = r.inv_req;
+  if (s === 'pending') return ' <span class="tag wait">待开票</span>';
+  if (s === 'issued' || Number(r.invoice_status) === 1) return ' <span class="tag ok">已开票</span>';
+  if (s === 'rejected') return ' <span class="tag no">开票驳回</span>';
+  return '';
 }
 
 function openPayment(docId, sn, total, paid, type, key) {

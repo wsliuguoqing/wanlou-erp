@@ -89,11 +89,14 @@ route('POST', '/api/customers', async (ctx) => {
   if (db.prepare('SELECT id FROM customers WHERE name=?').get(name)) bad('客户名称已存在');
   const sp = ctx.user.role === 'sales' ? ctx.user.userId : (salesperson_id || null);
   const r = db.prepare(`INSERT INTO customers(code,name,contact,phone,address,salesperson_id,level,remark,status,created_at,
-                        cust_status,intent,source,follow_stage,result,next_follow_at)
-                        VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?)`)
+                        cust_status,intent,source,follow_stage,result,next_follow_at,
+                        invoice_title,invoice_tax_no,invoice_addr,invoice_phone,invoice_bank,invoice_account)
+                        VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?, ?,?,?,?,?,?)`)
     .run(code, name, contact || '', phone || '', address || '', sp, level || 'C', remark || '', now(),
       ctx.body.cust_status || '', ctx.body.intent || '', ctx.body.source || '',
-      ctx.body.follow_stage || '', ctx.body.result || '', ctx.body.next_follow_at || '');
+      ctx.body.follow_stage || '', ctx.body.result || '', ctx.body.next_follow_at || '',
+      ctx.body.invoice_title || '', ctx.body.invoice_tax_no || '', ctx.body.invoice_addr || '',
+      ctx.body.invoice_phone || '', ctx.body.invoice_bank || '', ctx.body.invoice_account || '');
   logAction(ctx, 'create', 'customer', `新增客户 ${name}`);
   return { id: Number(r.lastInsertRowid), code };
 });
@@ -106,11 +109,16 @@ route('PUT', '/api/customers/:id', async (ctx) => {
   if (ctx.user.role === 'sales' && c.salesperson_id !== ctx.user.userId) forbidden('只能修改自己负责的客户');
   const b = ctx.body;
   db.prepare(`UPDATE customers SET name=?,contact=?,phone=?,address=?,salesperson_id=?,level=?,remark=?,
-              cust_status=?,intent=?,source=?,follow_stage=?,result=?,next_follow_at=? WHERE id=?`)
+              cust_status=?,intent=?,source=?,follow_stage=?,result=?,next_follow_at=?,
+              invoice_title=?,invoice_tax_no=?,invoice_addr=?,invoice_phone=?,invoice_bank=?,invoice_account=?
+              WHERE id=?`)
     .run(b.name ?? c.name, b.contact ?? c.contact, b.phone ?? c.phone, b.address ?? c.address,
       b.salesperson_id ?? c.salesperson_id, b.level ?? c.level, b.remark ?? c.remark,
       b.cust_status ?? c.cust_status, b.intent ?? c.intent, b.source ?? c.source,
-      b.follow_stage ?? c.follow_stage, b.result ?? c.result, b.next_follow_at ?? c.next_follow_at, id);
+      b.follow_stage ?? c.follow_stage, b.result ?? c.result, b.next_follow_at ?? c.next_follow_at,
+      b.invoice_title ?? c.invoice_title, b.invoice_tax_no ?? c.invoice_tax_no,
+      b.invoice_addr ?? c.invoice_addr, b.invoice_phone ?? c.invoice_phone,
+      b.invoice_bank ?? c.invoice_bank, b.invoice_account ?? c.invoice_account, id);
   logAction(ctx, 'update', 'customer', `编辑客户 ${c.name}`);
   return {};
 });

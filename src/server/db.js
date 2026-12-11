@@ -375,6 +375,61 @@ CREATE TABLE IF NOT EXISTS customer_follows (
   created_at TEXT NOT NULL
 );
 
+/* ---------------- 开票申请 ----------------
+ * 销售对已审核的出库单提开票申请，财务按申请开票并上传发票文件（PDF/XML/OFD）。
+ * 一单一票：同一张出库单可以分多次申请，每次对应一张发票。
+ * 开票资料在申请时做快照：客户档案后改了税号，历史申请仍按当时的资料留档。
+ */
+CREATE TABLE IF NOT EXISTS invoice_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sn TEXT NOT NULL UNIQUE,                    -- KP20261211001
+  doc_id INTEGER NOT NULL,
+  doc_sn TEXT NOT NULL DEFAULT '',            -- 单据号快照
+  customer_id INTEGER,
+  customer_name TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',     -- pending 待开票 | issued 已开票 | rejected 已驳回 | cancelled 已撤回
+  title TEXT NOT NULL DEFAULT '',             -- 公司名称（发票抬头）
+  tax_no TEXT DEFAULT '',
+  reg_addr TEXT DEFAULT '',                   -- 注册地址
+  reg_phone TEXT DEFAULT '',                  -- 注册电话
+  bank_name TEXT DEFAULT '',
+  bank_account TEXT DEFAULT '',
+  invoice_type TEXT DEFAULT 'special',        -- special 专票 | normal 普票 | electronic 电子普票
+  tax_rate REAL DEFAULT 0,
+  amount REAL DEFAULT 0,                      -- 不含税金额
+  amount_tax REAL DEFAULT 0,                  -- 税额
+  amount_total REAL DEFAULT 0,                -- 价税合计（申请开票金额）
+  remark TEXT DEFAULT '',
+  applicant_id INTEGER,
+  applicant_name TEXT DEFAULT '',
+  applied_at TEXT,
+  agent INTEGER NOT NULL DEFAULT 0,           -- 1 = 主管代提
+  handler_id INTEGER,
+  handler_name TEXT DEFAULT '',
+  handled_at TEXT,
+  reject_reason TEXT DEFAULT '',
+  invoice_no TEXT DEFAULT '',                 -- 发票号码
+  invoice_code TEXT DEFAULT '',               -- 发票代码（纸质专票才有）
+  invoice_date TEXT DEFAULT '',
+  invoice_amount REAL DEFAULT 0,              -- 实开价税合计
+  seen INTEGER NOT NULL DEFAULT 0,            -- 销售是否已看到开票结果（红点用）
+  created_at TEXT NOT NULL
+);
+
+/* 发票文件：磁盘存原件，库里只留元数据（PDF 几百 KB 塞进库会拖慢备份） */
+CREATE TABLE IF NOT EXISTS invoice_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id INTEGER NOT NULL,
+  doc_id INTEGER,
+  kind TEXT NOT NULL DEFAULT 'pdf',           -- pdf | xml | ofd | image | other
+  filename TEXT NOT NULL,
+  mime TEXT DEFAULT '',
+  size INTEGER DEFAULT 0,
+  path TEXT NOT NULL,                         -- 相对 data 目录的路径
+  uploaded_by INTEGER,
+  created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_docs_type_date ON docs(type, doc_date);
 CREATE INDEX IF NOT EXISTS idx_docs_status ON docs(status);
 CREATE INDEX IF NOT EXISTS idx_items_doc ON doc_items(doc_id);
@@ -387,6 +442,9 @@ CREATE INDEX IF NOT EXISTS idx_contract_items ON contract_items(contract_id);
 CREATE INDEX IF NOT EXISTS idx_sp_material ON supplier_prices(material_id, status);
 CREATE INDEX IF NOT EXISTS idx_sp_supplier ON supplier_prices(supplier_id);
 CREATE INDEX IF NOT EXISTS idx_cf_customer ON customer_follows(customer_id, follow_date);
+CREATE INDEX IF NOT EXISTS idx_inv_req_doc ON invoice_requests(doc_id);
+CREATE INDEX IF NOT EXISTS idx_inv_req_status ON invoice_requests(status);
+CREATE INDEX IF NOT EXISTS idx_inv_file_req ON invoice_files(request_id);
 `;
 
 db.exec(SCHEMA);
@@ -431,6 +489,7 @@ const ALL_PERMISSIONS = [
   'contract.view', 'contract.create', 'contract.edit', 'contract.sign', 'contract.export',
   'price.view', 'price.manage',
   'replenish.view',
+  'invoice.view', 'invoice.apply', 'invoice.manage',   // 开票：查看 / 提申请 / 财务处理
   'cost.view',                 // 查看成本与毛利
   'user.manage', 'log.view', 'setting.manage', 'backup.manage', 'migration.manage'
 ];
@@ -444,7 +503,9 @@ const DEFAULT_ROLE_PERMISSIONS = {
     // 报价单销售可以自己开、自己改、自己导出打印
     'quote.view', 'quote.create', 'quote.edit', 'quote.delete', 'quote.export',
     // 合同能看能建，但电子签章默认没有，需要向超管申请
-    'contract.view', 'contract.create', 'contract.edit', 'contract.export'
+    'contract.view', 'contract.create', 'contract.edit', 'contract.export',
+    // 销售：能对自己的出库单提开票申请，看到开票进度，但不能替财务开票
+    'invoice.view', 'invoice.apply'
   ],
   purchaser: [
     'inbound.view', 'inbound.create', 'inbound.edit', 'inbound.delete',
@@ -465,7 +526,9 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'ar.view', 'ap.view', 'payment.receive', 'payment.pay',
     'quote.view', 'contract.view', 'contract.export',
     'price.view', 'replenish.view',
-    'cost.view'
+    'cost.view',
+    // 财务：开票的实际处理方
+    'invoice.view', 'invoice.manage'
   ],
   manager: [
     'outbound.view', 'outbound.create', 'outbound.edit', 'outbound.audit', 'outbound.invoice',
@@ -483,7 +546,9 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'quote.view', 'quote.create', 'quote.edit', 'quote.export',
     'contract.view', 'contract.create', 'contract.edit', 'contract.sign', 'contract.export',
     'price.view', 'price.manage', 'replenish.view',
-    'cost.view', 'log.view'
+    'cost.view', 'log.view',
+    // 主管：可代提申请，也可在授了财务权限时直接开票
+    'invoice.view', 'invoice.apply', 'invoice.manage'
   ],
   admin: ALL_PERMISSIONS
 };
@@ -594,6 +659,14 @@ function migrate() {
   ensureColumn('customers', 'result', "TEXT DEFAULT ''");        // 成交/未成交/待跟进
   ensureColumn('customers', 'last_follow_at', 'TEXT');
   ensureColumn('customers', 'next_follow_at', 'TEXT');
+
+  // 客户档案上的开票资料：提开票申请时自动带出，改完可回写，不用每次重填
+  ensureColumn('customers', 'invoice_title', "TEXT DEFAULT ''");
+  ensureColumn('customers', 'invoice_tax_no', "TEXT DEFAULT ''");
+  ensureColumn('customers', 'invoice_addr', "TEXT DEFAULT ''");
+  ensureColumn('customers', 'invoice_phone', "TEXT DEFAULT ''");
+  ensureColumn('customers', 'invoice_bank', "TEXT DEFAULT ''");
+  ensureColumn('customers', 'invoice_account', "TEXT DEFAULT ''");
 
   // 出库单记录客户来源（淘宝、拼多多、京东、抖音、转介绍、手动填写）
   ensureColumn('docs', 'source', "TEXT DEFAULT ''");

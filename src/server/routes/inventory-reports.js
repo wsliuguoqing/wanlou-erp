@@ -585,20 +585,40 @@ route('PUT', '/api/settings', async (ctx) => {
 });
 
 /* ==================== 数据备份 ==================== */
+/**
+ * 备份打包：数据库 + 发票原件。
+ * 发票 PDF/XML 存在磁盘（data/files/invoices），只备份 .db 会把发票弄丢，
+ * 所以这里统一打成一个 ZIP。没开过票时包里只有 wanlou.db，跟以前一样能用。
+ */
 route('GET', '/api/backup/download', async (ctx) => {
   ctx.need('backup.manage');
   const fs = require('node:fs');
-  const { DB_FILE } = require('../db');
+  const path = require('node:path');
+  const { DB_FILE, DATA_DIR } = require('../db');
+  const { zipStore } = require('../xlsx');
   if (!fs.existsSync(DB_FILE)) bad('数据库文件不存在');
-  const buf = fs.readFileSync(DB_FILE);
-  const name = `wanlou-backup-${today()}.db`;
+
+  const files = [{ name: 'wanlou.db', data: fs.readFileSync(DB_FILE) }];
+  const walk = (dir, prefix) => {
+    if (!fs.existsSync(dir)) return;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, ent.name);
+      const rel = prefix + '/' + ent.name;
+      if (ent.isDirectory()) walk(abs, rel);
+      else files.push({ name: rel, data: fs.readFileSync(abs) });
+    }
+  };
+  walk(path.join(DATA_DIR, 'files', 'invoices'), 'files/invoices');
+
+  const buf = zipStore(files);
+  const name = `wanlou-backup-${today()}.zip`;
   ctx.res.writeHead(200, {
-    'Content-Type': 'application/octet-stream',
-    'Content-Disposition': `attachment; filename="${name}"`,
+    'Content-Type': 'application/zip',
+    'Content-Disposition': `attachment; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`,
     'Content-Length': buf.length
   });
   ctx.res.end(buf);
-  logAction(ctx, 'backup', 'system', '下载数据备份');
+  logAction(ctx, 'backup', 'system', `下载数据备份（${files.length} 个文件）`);
   return null;
 });
 

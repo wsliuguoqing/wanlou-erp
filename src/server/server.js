@@ -21,6 +21,7 @@ require('./routes/quotes');
 require('./routes/contracts');
 require('./routes/prices');
 require('./routes/replenish');
+require('./routes/invoices');   // 开票申请：销售提交、财务开票并上传发票原件
 require('./routes/print');
 // 筛选栏的输入提示（客户/供应商/物料/品牌/型号，按常用排序）
 require('./routes/suggest');

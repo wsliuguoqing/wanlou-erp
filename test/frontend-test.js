@@ -13,8 +13,8 @@ const vm = require('node:vm');
 const WEB = path.join(__dirname, '..', 'src', 'web');
 // 浏览器里这些脚本共用一个全局作用域，login.js 也一起加载：
 // 顶层同名 const 会让后加载的那个脚本整段解析失败（登录页曾因此左侧整块空白）
-const FILES = ['core.js', 'login.js', 'pages-docs.js', 'pages-base.js', 'pages-reports.js', 'pages-trend.js',
-  'pages-quote.js', 'pages-contract.js', 'pages-price.js', 'pages-replenish.js', 'pages-admin.js'];
+const FILES = ['core.js', 'login.js', 'pages-docs.js', 'pages-invoice.js', 'pages-base.js', 'pages-reports.js',
+  'pages-trend.js', 'pages-quote.js', 'pages-contract.js', 'pages-price.js', 'pages-replenish.js', 'pages-admin.js'];
 
 const fakeEl = () => ({
   innerHTML: '', value: '', textContent: '', style: {}, classList: { add() {}, remove() {}, toggle() {} },
@@ -56,6 +56,7 @@ const ALL_PERMS = [
   'check.view','check.create','check.audit','check.void',
   'report.carryover','report.summary','report.profit','ar.view','ap.view',
   'payment.receive','payment.pay','cost.view','user.manage','log.view',
+  'invoice.view','invoice.apply','invoice.manage',   // 开票申请/处理
   'setting.manage','backup.manage','migration.manage',
   'quote.view','quote.create','quote.edit','quote.delete','quote.export',
   'contract.view','contract.create','contract.edit','contract.sign','contract.export',

@@ -34,6 +34,12 @@ page('dashboard', () => {
         <div class="stat-val" id="kpi-pending">—</div>
         <div class="stat-sub">需要你处理</div>
       </div>
+      ${can('invoice.view') ? `<div class="stat is-pending" onclick="go('invoices')" style="cursor:pointer" title="点击进入开票管理">
+        <div class="stat-ico">${svg('payment')}</div>
+        <div class="stat-label">${can('invoice.manage') ? '待开票申请' : '开票结果'}</div>
+        <div class="stat-val" id="kpi-invoice">—</div>
+        <div class="stat-sub">${can('invoice.manage') ? '等你处理开票' : '已开好，待你查看'}</div>
+      </div>` : ''}
       <div class="stat is-out">
         <div class="stat-ico">${svg('out')}</div>
         <div class="stat-label">本月出库金额</div>
@@ -53,7 +59,7 @@ page('dashboard', () => {
 
     <div class="dash-cols">
       <div class="card pad">
-        <div class="sec">待你审核的单据</div>
+        <div class="sec">待你处理的事项</div>
         <div id="dash-todo" class="todo-list"><div class="empty" style="padding:26px">正在读取…</div></div>
       </div>
 
@@ -87,8 +93,30 @@ page('dashboard').afterRender = async () => {
     const outPending = onlyReal(outAll);
     const inPending = onlyReal(inAll);
     set('kpi-pending', String(outPending.length + inPending.length));
-    renderDashTodo([...outPending.map(d => ({ ...d, _k: 'out', _t: '出库' })),
-                    ...inPending.map(d => ({ ...d, _k: 'in', _t: '入库' }))]);
+
+    // 开票：财务看「待开票申请」，销售看「已开好还没点开的」，一起塞进同一张待办清单
+    let invItems = [];
+    if (can('invoice.view')) {
+      try {
+        const todo = await api('/invoices/todo');
+        const sum = await api('/invoices/summary');
+        set('kpi-invoice', String(can('invoice.manage') ? sum.pending : sum.unread));
+        invItems = [
+          ...(todo.pending || []).map(r => ({
+            id: r.id, sn: r.sn, partner_name: r.customer_name, doc_date: (r.applied_at || '').slice(0, 10),
+            total_amount: r.amount_total, _k: 'inv', _t: '开票', _tone: 'out'
+          })),
+          ...(todo.unread || []).map(r => ({
+            id: r.id, sn: r.doc_sn, partner_name: r.customer_name, doc_date: (r.handled_at || '').slice(0, 10),
+            total_amount: r.amount_total, _k: 'inv', _t: '已开票', _tone: 'in'
+          }))
+        ];
+      } catch { /* 开票模块没权限或接口异常时不影响其它待办 */ }
+    }
+
+    renderDashTodo([...outPending.map(d => ({ ...d, _k: 'out', _t: '出库', _tone: 'out' })),
+                    ...inPending.map(d => ({ ...d, _k: 'in', _t: '入库', _tone: 'in' })),
+                    ...invItems]);
 
     if (can('outbound.view')) {
       const outs = await api(`/docs/out?from=${monthStart()}&to=${todayStr()}&status=approved`);
@@ -114,13 +142,13 @@ function renderDashTodo(list) {
   const box = document.getElementById('dash-todo');
   if (!box) return;
   if (!list.length) {
-    box.innerHTML = '<div class="todo-none"><span class="todo-ok">✓</span>没有待审核的单据，手头的单都处理完了。</div>';
+    box.innerHTML = '<div class="todo-none"><span class="todo-ok">✓</span>没有待办事项，手头的单都处理完了。</div>';
     return;
   }
   list.sort((a, b) => String(b.doc_date || '').localeCompare(String(a.doc_date || '')));
   box.innerHTML = list.slice(0, 6).map(d => `
-    <button class="todo" onclick="openDocDetail('${d._k}', ${d.id})">
-      <span class="todo-tag ${d._k}">${d._t}</span>
+    <button class="todo" onclick="${d._k === 'inv' ? `openInvDetail(${d.id})` : `openDocDetail('${d._k}', ${d.id})`}">
+      <span class="todo-tag ${d._tone || d._k}">${d._t}</span>
       <b class="mono">${esc(d.sn)}</b>
       <span class="todo-p">${esc(d.partner_name || '')}</span>
       <span class="todo-d num">${esc(d.doc_date || '')}</span>

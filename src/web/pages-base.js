@@ -125,6 +125,20 @@ function editCustomer(id) {
           ${['A', 'B', 'C'].map(l => `<option ${c.level === l ? 'selected' : ''}>${l}</option>`).join('')}
         </select></div>
       ${!isSales ? `<div class="field"><label>负责销售</label><input class="inp" id="c-sales" value="${c.salesperson_id || ''}" placeholder="用户ID，可留空"></div>` : ''}
+      <div class="field" style="grid-column:1/-1;padding-top:6px;border-top:1px dashed var(--line-2)">
+        <label style="color:var(--muted)">开票资料 · 提开票申请时自动带出，可留空</label></div>
+      <div class="field"><label>发票抬头</label>
+        <input class="inp" id="c-inv-title" value="${esc(c.invoice_title || '')}" placeholder="留空则用客户名称"></div>
+      <div class="field"><label>纳税人识别号</label>
+        <input class="inp" id="c-inv-tax" value="${esc(c.invoice_tax_no || '')}" placeholder="税号"></div>
+      <div class="field"><label>注册地址</label>
+        <input class="inp" id="c-inv-addr" value="${esc(c.invoice_addr || '')}"></div>
+      <div class="field"><label>注册电话</label>
+        <input class="inp" id="c-inv-phone" value="${esc(c.invoice_phone || '')}"></div>
+      <div class="field"><label>开户银行</label>
+        <input class="inp" id="c-inv-bank" value="${esc(c.invoice_bank || '')}"></div>
+      <div class="field"><label>银行账号</label>
+        <input class="inp" id="c-inv-account" value="${esc(c.invoice_account || '')}"></div>
       <div class="field" style="grid-column:1/-1"><label>备注</label>
         <textarea class="inp" id="c-remark" rows="2" placeholder="客户偏好、账期约定等"
           >${esc(c.remark || '')}</textarea></div>
@@ -148,7 +162,13 @@ async function saveCustomer(id) {
     follow_stage: document.getElementById('c-stage').value,
     result: document.getElementById('c-result').value,
     next_follow_at: document.getElementById('c-next').value,
-    remark: document.getElementById('c-remark').value
+    remark: document.getElementById('c-remark').value,
+    invoice_title: (document.getElementById('c-inv-title') || {}).value || '',
+    invoice_tax_no: (document.getElementById('c-inv-tax') || {}).value || '',
+    invoice_addr: (document.getElementById('c-inv-addr') || {}).value || '',
+    invoice_phone: (document.getElementById('c-inv-phone') || {}).value || '',
+    invoice_bank: (document.getElementById('c-inv-bank') || {}).value || '',
+    invoice_account: (document.getElementById('c-inv-account') || {}).value || ''
   };
   const sp = document.getElementById('c-sales');
   if (sp && sp.value) body.salesperson_id = Number(sp.value);

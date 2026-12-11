@@ -1089,10 +1089,15 @@ function listRoute(type) {
     const agg = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(d.total_amount),0) AS amt FROM docs d' + where)
       .get(...wArgs);
 
+    // 出库单列表要显示开票流转状态：取这张单最近一次开票申请
+    const invCols = type === 'OUT'
+      ? `, (SELECT ir.status FROM invoice_requests ir WHERE ir.doc_id = d.id ORDER BY ir.id DESC LIMIT 1) AS inv_req,
+           (SELECT ir.id FROM invoice_requests ir WHERE ir.doc_id = d.id ORDER BY ir.id DESC LIMIT 1) AS inv_req_id`
+      : '';
     const sql = `SELECT d.*,
                  CASE WHEN ? = 'customer' THEN c.name ELSE s.name END AS partner_name,
                  u.name AS creator_name, a.name AS auditor_name,
-                 sp.name AS salesperson_name, sp.employee_no AS salesperson_employee_no
+                 sp.name AS salesperson_name, sp.employee_no AS salesperson_employee_no${invCols}
                FROM docs d
                LEFT JOIN customers c ON ? = 'customer' AND c.id = d.partner_id
                LEFT JOIN suppliers s ON ? = 'supplier' AND s.id = d.partner_id
@@ -1158,6 +1163,15 @@ function detailRoute(type) {
       warehouse_name: warehouse?.name || ''
     };
     if (!showCost) { delete out.total_cost; out.items = out.items.map(i => { const c = { ...i }; delete c.cost_price; delete c.cost_amount; return c; }); }
+    // 出库单：带上最近一次开票申请，详情弹窗据此决定显示「申请开票」还是「查看开票」
+    if (type === 'OUT') {
+      const ir = db.prepare(`SELECT id, sn, status, invoice_type, invoice_no, invoice_date, amount_total,
+          reject_reason, applied_at, applicant_name FROM invoice_requests WHERE doc_id=? ORDER BY id DESC LIMIT 1`).get(id);
+      out.invoice = ir || null;
+      out.invoice_files = ir
+        ? db.prepare('SELECT id, kind, filename, size FROM invoice_files WHERE request_id=? ORDER BY id').all(ir.id)
+        : [];
+    }
     return out;
   });
 }

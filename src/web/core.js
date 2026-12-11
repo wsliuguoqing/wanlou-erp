@@ -240,6 +240,7 @@ const MENU = [
     { key: 'in', label: '入库单', perm: 'inbound.view', ico: 'in', kw: 'ruku rk 进货 采购单 收货 到货' },
     { key: 'sret', label: '销售退货', perm: 'sret.view', ico: 'sret', kw: 'xiaoshou tuihuo xs th 退库 退回' },
     { key: 'pret', label: '采购退货', perm: 'pret.view', ico: 'pret', kw: 'caigou tuihuo cg th 退供应商' },
+    { key: 'invoices', label: '开票管理', perm: 'invoice.view', ico: 'payment', kw: 'kaipiao kp 发票 开票 税号 专票 普票' },
     { key: 'quotes', label: '报价单', perm: 'quote.view', ico: 'quote', kw: 'baojia bj 报价 询价' },
     { key: 'contracts', label: '合同', perm: 'contract.view', ico: 'contract', kw: 'hetong ht 签约 盖章' }
   ]},
@@ -706,6 +707,8 @@ function renderPage() {
   watchTables();
 
   syncNav();
+  // 开票角标（由 pages-invoice.js 提供，没加载时静默跳过）
+  if (typeof refreshNavBadge === 'function') refreshNavBadge();
   const crumb = document.getElementById('crumb');
   if (crumb) crumb.innerHTML = findTitle(App.route).crumb;
   const t = findTitle(App.route).label;
@@ -974,7 +977,7 @@ function tableWrap(headers, rows, emptyText = '暂无数据') {
 const FIT_SKIP = '.a4-preview,.a4,.no-fit';   // A4 打印预览、导出模板不压
 const FIT_RIGID = /日期|时间|金额|数量|单价|成本|毛利|余额|合计|税率|折扣|状态/;   // 0 档：截了就没法用
 const FIT_MID = /结算|操作|备注|来源|单位|仓库|方式|类型|品牌/;                     // 1 档：宁可窄一点
-const FIT_ID = /单据号|单号|编号|编码/;      // 单号类：认单据全靠它，得留够宽度
+const FIT_ID = /单据号|单号|编号|编码|发票号/;      // 单号类：认单据全靠它，得留够宽度
 const FIT_NAME = /名称$|品名$|^(客户|供应商|物料|商品|产品)$/;   // 主体名称：认人认货全靠它
 const FIT_SPEC = /型号|规格/;        // 型号规格：认货的第二把钥匙，不能压成一串省略号
 const FIT_MIN = 58;      // 普通列最窄像素
