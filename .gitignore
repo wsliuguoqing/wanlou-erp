@@ -43,3 +43,10 @@ Thumbs.db
 # 打包产物
 dist/
 build/
+
+# 运行时产生的业务文件：客户开票 PDF/XML 原件、自动备份
+data/files/
+data/backups/
+
+# AI 协作的本地工作日志
+.workbuddy/

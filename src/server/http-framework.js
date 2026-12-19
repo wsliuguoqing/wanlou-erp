@@ -7,6 +7,19 @@ const http = require('node:http');
 const { URL } = require('node:url');
 const { db, now } = require('./db');
 
+/* 放了 nginx 之类的反向代理后，socket 对端全是 127.0.0.1。
+   开了 TRUST_PROXY=1 就取 X-Forwarded-For 第一段当客户端 IP（登录限流、操作日志都靠它）。
+   nginx 那边要用 proxy_set_header X-Forwarded-For $remote_addr 覆盖写，不能追加，
+   否则客户端自己带的头会被当成真实 IP。 */
+const TRUST_PROXY = /^(1|true|yes|on)$/i.test(String(process.env.TRUST_PROXY || ''));
+function clientIp(req) {
+  if (TRUST_PROXY) {
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (xff) return xff;
+  }
+  return req.socket.remoteAddress || '';
+}
+
 /* ---------------- 会话（内存） ---------------- */
 const sessions = new Map(); // token -> {userId, username, role, expires}
 const SESSION_TTL = 7 * 24 * 3600 * 1000; // 7 天
@@ -136,7 +149,7 @@ function createServer() {
 
     const ctx = {
       req, res, url, params, user, token,
-      ip: req.socket.remoteAddress || '',
+      ip: clientIp(req),
       body: {},
       query: Object.fromEntries(url.searchParams),
       perms: user ? permissionsOf(user.role) : new Set()

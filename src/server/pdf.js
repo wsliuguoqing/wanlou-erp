@@ -112,9 +112,12 @@ function htmlToPdf(html, opts = {}) {
       '--disable-background-networking',
       '--no-pdf-header-footer',
       '--user-data-dir=' + path.join(dir, 'profile'),
-      '--print-to-pdf=' + pdfPath,
-      pathToFileURL(htmlPath).href
+      '--print-to-pdf=' + pdfPath
     ];
+    // Linux 上以普通用户/服务账号跑时，Chrome 的沙箱常起不来（报 sandbox 相关错误）；
+    // 这里渲染的是本系统自己生成的单据 HTML，关掉沙箱没有外部输入风险
+    if (process.platform === 'linux') args.push('--no-sandbox');
+    args.push(pathToFileURL(htmlPath).href);
 
     execFile(browser, args, { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err) => {
       // 浏览器本身启动失败（路径失效、权限不足）就不必再等了

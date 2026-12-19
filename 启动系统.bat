@@ -27,6 +27,7 @@ if !NODE_MAJOR! GEQ 21 set "WARNFLAG=--disable-warning=ExperimentalWarning"
 
 REM ---------- 2. 检查程序文件是否齐全 ----------
 if not exist "src\server\server.js" goto :no_src
+if not exist "scripts\start-prod.js" goto :no_src
 
 REM ---------- 3. 自动清掉占用 3000 端口的旧服务 ----------
 set "BUSY="
@@ -58,7 +59,7 @@ echo  ------------------------------------------
 echo.
 
 chcp 65001 >nul
-"%NODE_EXE%" %WARNFLAG% src\server\server.js
+"%NODE_EXE%" %WARNFLAG% scripts\start-prod.js
 set "EXITCODE=%ERRORLEVEL%"
 chcp 936 >nul
 

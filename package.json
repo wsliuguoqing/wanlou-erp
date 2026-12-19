@@ -1,0 +1,17 @@
+{
+  "name": "wanlou-erp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "河南万楼商贸有限公司 进销存系统（零依赖，Node.js 内置 http + node:sqlite）",
+  "main": "src/server/server.js",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning scripts/start-prod.js",
+    "start:raw": "node --disable-warning=ExperimentalWarning src/server/server.js",
+    "preview": "node scripts/start-preview.js",
+    "backup": "node scripts/backup.js",
+    "test": "node test/frontend-test.js"
+  }
+}

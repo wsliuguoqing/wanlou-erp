@@ -1,12 +1,19 @@
 'use strict';
 /**
  * 万楼进销存系统 - 服务入口
- * 启动：node src/server/server.js
- * 默认端口 3000，可通过环境变量 PORT 修改
+ * 启动：node src/server/server.js（或 npm start，走 scripts/start-prod.js 带 WAL 自愈）
+ * 默认端口 3000，可通过环境变量 PORT 修改；监听地址默认 0.0.0.0，可用 HOST 改（放 nginx 后面设 127.0.0.1）
  */
+// node:sqlite 从 Node 22.5 起内置，版本低了连 require 都过不去，这里先给一句能照做的提示
+const [NODE_MAJOR, NODE_MINOR] = process.versions.node.split('.').map(Number);
+if (NODE_MAJOR < 22 || (NODE_MAJOR === 22 && NODE_MINOR < 5)) {
+  console.error(`[启动失败] 需要 Node.js 22.5 或更高版本，当前是 ${process.versions.node}`);
+  console.error('  到 https://nodejs.org 下载安装 LTS 版本后再启动（腾讯云部署见 docs/腾讯云部署指南.md）。');
+  process.exit(1);
+}
 const os = require('node:os');
 const { createServer } = require('./http-framework');
-const { seeded, DB_FILE } = require('./db');
+const { db, seeded, DB_FILE } = require('./db');
 
 // 加载所有路由（顺序无关，注册即生效）
 require('./routes/auth');
@@ -31,6 +38,7 @@ require('./routes/weather');
 require('./routes/ai');
 
 const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '0.0.0.0';
 const server = createServer();
 
 // 端口被占用是最常见的启动失败：多半是系统已经在另一个窗口跑着，
@@ -51,7 +59,7 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, HOST, () => {
   const ips = [];
   const ifaces = os.networkInterfaces();
   for (const name of Object.keys(ifaces)) {
@@ -86,3 +94,21 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (err) => {
   console.error('[未处理的 Promise 拒绝]', err);
 });
+
+// systemd / docker stop 发的是 SIGTERM：优雅关连接、把 WAL 合并回主库再退出，
+// 免得下次启动带着残留 wal/shm（start-prod.js 有自愈，但能不留就不留）
+let closing = false;
+function shutdown(sig) {
+  if (closing) return;
+  closing = true;
+  console.log(`\n  收到 ${sig}，正在停止服务…`);
+  const done = () => {
+    try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } catch { /* 已关或库忙就算了 */ }
+    process.exit(0);
+  };
+  server.close(done);
+  if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+  setTimeout(done, 3000).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
