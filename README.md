@@ -6,7 +6,7 @@
 
 ### 第一次使用
 
-1. 安装 Node.js 18 或更高版本：https://nodejs.org （下载 LTS 版，一路下一步）
+1. 安装 Node.js 22.5 或更高版本：https://nodejs.org （下载 LTS 版，一路下一步；内置的 node:sqlite 需要 22.5+）
 2. 双击 `启动系统.bat`
 3. 浏览器打开 http://localhost:3000
 4. 用超级管理员登录：账号 `admin`，密码 `admin123`
@@ -38,8 +38,14 @@
 
 ### 换电脑 / 备份
 
-「系统设置 → 数据备份 → 立即下载备份」会下载一个 `wanlou.db` 文件，
-这就是全部数据。换电脑时把它放到新电脑的 `data/` 目录下即可。
+「系统设置 → 数据备份 → 立即下载备份」会下载一个 zip 包，里面是 `wanlou.db` 和
+开票原件 `files/invoices/…`——这就是全部数据。换电脑 / 上云时解压到 `data/` 目录即可。
+
+### 部署到云服务器（腾讯云等）
+
+步骤、systemd 单元、nginx 模板、自动备份都在 [docs/腾讯云部署指南.md](docs/腾讯云部署指南.md)，
+对应的配置文件在仓库的 `deploy/` 目录。服务器上：`npm start`（走 `scripts/start-prod.js`，
+启动前会自动处理残留的 `-wal`/`-shm`），`npm run backup` 打备份 zip，`npm test` 跑前端静态检查。
 
 ---
 
@@ -79,7 +85,7 @@ test/
 - 后端：Node.js 原生 http
 - 数据库：SQLite（Node 内置 node:sqlite）
 - 前端：原生 JavaScript 单页应用，无需构建
-- 部署：本地单机，局域网访问；后续可迁到云服务器
+- 部署：本地单机（启动系统.bat）或云服务器（systemd + nginx），见 [docs/腾讯云部署指南.md](docs/腾讯云部署指南.md)
 
 
 ---
@@ -291,7 +297,7 @@ node scripts/migrate/06-switch.js --yes   # 备份并替换线上库
 
 ## 环境要求
 
-- Node.js 18+（推荐 22 LTS）
+- Node.js 22.5+（推荐 22 LTS 最新版）
 - 浏览器：Chrome / Edge / Safari 现代版本
 - 单机运行最低 2GB 内存，数据量在十万条单据内 SQLite 完全够用
 

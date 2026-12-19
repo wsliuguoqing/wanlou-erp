@@ -1,0 +1,32 @@
+[Unit]
+Description=Wanlou ERP (万楼进销存)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wanlou
+Group=wanlou
+WorkingDirectory=/opt/wanlou/app
+
+# 可选的本地配置（AI 模型 key、WL_BROWSER 等），文件不存在也不影响启动
+EnvironmentFile=-/opt/wanlou/wanlou.env
+
+Environment=NODE_ENV=production
+Environment=PORT=3000
+# 只监听本机，外网一律经 nginx 进来；不走 nginx 想直连时改成 0.0.0.0
+Environment=HOST=127.0.0.1
+Environment=WL_DATA_DIR=/opt/wanlou/data
+# 开了它，登录限流/操作日志里记的才是真实客户端 IP（配合 nginx 的 X-Forwarded-For 覆盖写）
+Environment=TRUST_PROXY=1
+
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning scripts/start-prod.js
+
+Restart=on-failure
+RestartSec=3
+# 给优雅退出（合并 WAL）留时间
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
