@@ -59,6 +59,9 @@ function checkEq(name, actual, expected) {
 
   const db = new DatabaseSync(DB_FILE, { readOnly: true });
   const one = (sql, ...a) => db.prepare(sql).get(...a);
+  // 期初基准日以库里的 migrate_base_date 为准（重抓时可能改到抓取当天），报表区间跟着它走
+  let baseDate = '2026-11-01';
+  try { baseDate = one("SELECT value FROM settings WHERE key='migrate_base_date'").value || baseDate; } catch { /* 老库没这个键就用默认 */ }
 
   /* ---------- 1. 条数 ---------- */
   console.log('\n===== 1. 条数比对 =====');
@@ -177,7 +180,8 @@ function checkEq(name, actual, expected) {
     check('接口物料首屏条数', mt.data && mt.data.list ? mt.data.list.length : -1, 50);
     const wh = await api('/api/warehouses');
     checkEq('仓库名称', wh.data && wh.data.list && wh.data.list[0] ? wh.data.list[0].name : '-', '郑州公司仓');
-    const rep = await api('/api/reports/summary?start=2026-11-01&end=2026-11-30');
+    // 报表参数是 from/to（原来写的 start/end 会被忽略、落到默认当月区间，纯属巧合才过）
+    const rep = await api('/api/reports/summary?from=' + baseDate + '&to=' + baseDate);
     const op = rep.data && rep.data.list ? rep.data.list.reduce((a, r) => a + (r.opening || 0), 0) : NaN;
     check('收发存报表期初合计', Number(op.toFixed(3)), srcQty, 0.001);
   }
